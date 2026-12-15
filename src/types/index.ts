@@ -9,7 +9,8 @@ export interface UserPreferences {
   theme: 'light' | 'dark';
   language: 'zh' | 'en';
   ttsEnabled: boolean;
-  autoPlayVoice: boolean;
+  // 老版本的 autoPlayVoice 默认开启但没有实际播放。新功能须由用户主动开启。
+  readChatReplies?: boolean;
 }
 
 export type ModelApiFormat = 'mimo' | 'openai';
@@ -21,10 +22,29 @@ export interface ModelConfig {
   apiFormat: ModelApiFormat;
 }
 
+export type FigureId = 'chestnut' | 'cloud' | 'mint';
+
+export interface CareReminder {
+  id: string;
+  text: string;
+  dueAt: number;
+  repeat: 'once' | 'daily';
+  snoozedUntil?: number;
+}
+
+export interface RoomDesign {
+  scene: 'day' | 'rain' | 'night';
+  lamp: boolean;
+  decor: 'cat' | 'plant' | 'bear';
+}
+
 export interface Companion {
   id: string;
   name: string;
   avatar: string;
+  figure?: FigureId;
+  room?: RoomDesign;
+  careReminders?: CareReminder[];
   personality: string;
   voiceId?: string;
   voiceSettings?: VoiceSettings;
@@ -67,6 +87,7 @@ export interface Message {
   id: string;
   content: string;
   role: 'user' | 'assistant';
+  inputMode?: 'voice';
   timestamp: number;
   emotion?: EmotionType;
   audioUrl?: string;
@@ -148,7 +169,7 @@ export interface Voice {
 export interface AppState {
   user: User | null;
   isInitialized: boolean;
-  currentView: 'welcome' | 'setup' | 'chat' | 'settings' | 'voice' | 'companions' | 'drive';
+  currentView: 'welcome' | 'setup' | 'chat' | 'settings' | 'voice' | 'companions' | 'drive' | 'room';
   modelConfig: ModelConfig;
 }
 

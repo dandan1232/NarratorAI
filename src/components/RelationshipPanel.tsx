@@ -56,7 +56,7 @@ export function RelationshipPanel({ companion, userMessageCount, onClose }: Rela
       initial={{ x: 300, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
       exit={{ x: 300, opacity: 0 }}
-      className="w-80 h-full bg-white/95 dark:bg-gray-800/95 backdrop-blur-xl border-l border-white/20 dark:border-gray-700/50 flex flex-col transition-colors"
+      className="absolute right-0 z-50 xl:relative w-80 max-w-full shrink-0 h-full bg-white/95 dark:bg-gray-800/95 backdrop-blur-xl border-l border-white/20 dark:border-gray-700/50 flex flex-col transition-colors"
     >
       {/* Header */}
       <div className="p-4 border-b border-gray-100 dark:border-gray-700 dark:border-gray-700 flex items-center justify-between shrink-0">

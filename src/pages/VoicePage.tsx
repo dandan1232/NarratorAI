@@ -1,8 +1,9 @@
 import { useState, useRef } from 'react';
+import { CompanionAvatar } from '../components/CompanionAvatar';
 import { useAppStore } from '../stores/useAppStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Mic, Upload, Wand2, Play, Pause, Volume2, Trash2, Plus, Check, Loader2, Square,
+  Mic, Upload, Wand2, Play, Pause, Volume2, Trash2, Plus, Check, Loader2,
 } from 'lucide-react';
 import { mimoClient } from '../utils/mimo';
 
@@ -21,7 +22,6 @@ const PRESET_VOICES = [
 
 export default function VoicePage() {
   const [activeTab, setActiveTab] = useState<'test' | 'clone' | 'design' | 'library'>('test');
-  const [isRecording, setIsRecording] = useState(false);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,9 +140,6 @@ export default function VoicePage() {
     }
   };
 
-  const toggleRecording = () => {
-    setIsRecording(!isRecording);
-  };
 
   const tabs = [
     { id: 'test' as const, label: '语音试听', icon: Volume2 },
@@ -159,7 +156,7 @@ export default function VoicePage() {
         className="max-w-4xl mx-auto"
       >
         <h1 className="text-3xl font-bold gradient-text mb-2">声音中心</h1>
-        <p className="text-gray-600 dark:text-gray-400 mb-6">定制专属于你的声音，让陪伴更加真实</p>
+        <p className="text-gray-600 dark:text-gray-400 mb-6">这里使用 MiMo 语音服务。聊天朗读和语音通话使用本机中文语音。</p>
 
         {/* Error */}
         {error && (
@@ -208,11 +205,7 @@ export default function VoicePage() {
 
               {currentCompanion && (
                 <div className="mb-4 flex items-center gap-3 p-3 rounded-xl bg-orange-50 dark:bg-orange-900/20 border border-orange-100 dark:border-orange-800">
-                  {currentCompanion.avatar.startsWith('data:') ? (
-                    <img src={currentCompanion.avatar} alt="" className="w-8 h-8 rounded-full object-cover" />
-                  ) : (
-                    <span className="text-2xl">{currentCompanion.avatar}</span>
-                  )}
+                  <div className="h-8 w-8 overflow-hidden rounded-full text-2xl"><CompanionAvatar companion={currentCompanion} /></div>
                   <div>
                     <div className="text-sm font-medium text-gray-700 dark:text-gray-200">
                       {currentCompanion.name}
@@ -351,8 +344,8 @@ export default function VoicePage() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div>
-                  <div
-                    className="border-2 border-dashed border-orange-300 dark:border-orange-700 rounded-2xl p-8 text-center cursor-pointer hover:border-orange-400 dark:hover:border-orange-600 transition-colors"
+                  <button type="button"
+                    className="block w-full border-2 border-dashed border-orange-300 dark:border-orange-700 rounded-2xl p-8 text-center cursor-pointer hover:border-orange-400 dark:hover:border-orange-600 transition-colors"
                     onClick={() => fileInputRef.current?.click()}
                   >
                     {audioFile ? (
@@ -368,13 +361,13 @@ export default function VoicePage() {
                     ) : (
                       <div className="space-y-4">
                         <Upload className="w-12 h-12 mx-auto text-orange-400" />
-                        <p className="font-medium text-gray-800 dark:text-gray-100">点击或拖拽上传音频</p>
+                        <p className="font-medium text-gray-800 dark:text-gray-100">点击选择音频文件</p>
                         <p className="text-sm text-gray-500 dark:text-gray-400">
                           支持 MP3、WAV 格式，Base64 编码后不超过 10MB
                         </p>
                       </div>
                     )}
-                  </div>
+                  </button>
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -383,28 +376,9 @@ export default function VoicePage() {
                     className="hidden"
                   />
 
-                  <div className="mt-4">
-                    <button
-                      onClick={toggleRecording}
-                      className={`w-full flex items-center justify-center gap-3 px-6 py-4 rounded-xl transition-all duration-200 ${
-                        isRecording
-                          ? 'bg-red-500 text-white animate-pulse'
-                          : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                      }`}
-                    >
-                      {isRecording ? (
-                        <>
-                          <Square className="w-5 h-5" />
-                          录制中... 点击停止
-                        </>
-                      ) : (
-                        <>
-                          <Mic className="w-5 h-5" />
-                          或者直接录制
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  <p className="mt-4 text-sm text-gray-600 dark:text-gray-300">
+                    请使用本人的声音或已获授权的录音。点击「开始克隆」后，音频和文本会发给 MiMo 处理。
+                  </p>
                 </div>
 
                 <div className="space-y-4">

@@ -1,25 +1,16 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { CompanionAvatar } from '../components/CompanionAvatar';
+import { FigureStage } from '../components/FigureStage';
+import VoicePanel from '../components/VoicePanel';
+import { getFigure } from '../figures/catalog';
+import { useChatTurn } from '../hooks/useChatTurn';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../stores/useAppStore';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, Mic, MicOff, Send, Home } from 'lucide-react';
+import { ArrowLeft, Mic, Send, Home } from 'lucide-react';
 import { Message } from '../types';
-import { mimoClient, MimoMessage } from '../utils/mimo';
 import { TaskToast } from '../components/TaskToast';
-import { hasUsableModelConfig } from '../utils/modelConfig';
-import {
-  buildSystemPrompt,
-  calculateAffectionChange,
-  extractCharacterFacts,
-  generateSessionSummary,
-  calculateRelationshipDelta,
-  detectEmotionFromText,
-  updateEmotionalState,
-  getOpeningMessage,
-  detectTaskCompletion,
-  shouldResetDailyTasks,
-  AFFECTION_LEVEL_NAMES,
-} from '../utils/characterAnalyzer';
+import { AFFECTION_LEVEL_NAMES } from '../utils/characterAnalyzer';
 
 const emotionEmoji: Record<string, string> = {
   happy: '😊', sad: '😢', angry: '😠', surprised: '😲', fearful: '😨',
@@ -46,26 +37,16 @@ function getQuickReplies(lastMessage: string): string[] {
 export default function DrivePage() {
   const navigate = useNavigate();
   const [inputText, setInputText] = useState('');
-  const [isTyping, setIsTyping] = useState(false);
   const [showInput, setShowInput] = useState(false);
   const [quickReplies, setQuickReplies] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState(false);
+  const [callOpen, setCallOpen] = useState(false);
   const [showSelector, setShowSelector] = useState(false);
   const [newTask, setNewTask] = useState<{ name: string; reward: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const {
-    companions, currentCompanion, currentSession, sessions,
-    setCurrentCompanion, setCurrentSession,
-    addMessage, addSession,
-    addAffectionPoints, addRevealedFact, addSessionSummary,
-    updateRelationshipDimensions,
-    updateEmotionalState: updateEmotionalStateStore,
-    addEmotionalHistoryEntry, addEmotionalMemory,
-    completeDailyTask, resetDailyTasks,
-    modelConfig,
-  } = useAppStore();
+  const { companions, currentCompanion, setCurrentCompanion, resetDailyTasks } = useAppStore();
+  const { currentSession, isTyping, sendError, outgoing, sendTurn } = useChatTurn();
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -75,199 +56,46 @@ export default function DrivePage() {
     scrollToBottom();
   }, [currentSession?.messages, scrollToBottom]);
 
-  // Initialize session
-  useEffect(() => {
-    if (!currentCompanion) return;
-    const sessionBelongsToCompanion = currentSession?.companionId === currentCompanion.id;
-    if (!sessionBelongsToCompanion) {
-      const existingSession = sessions.find((s) => s.companionId === currentCompanion.id);
-      if (existingSession) {
-        setCurrentSession(existingSession);
-      } else {
-        const openingMessage = getOpeningMessage(currentCompanion.openingStrategy);
-        const greetingContent = openingMessage || currentCompanion.greeting;
-        const newSession: any = {
-          id: `session-${Date.now()}`,
-          companionId: currentCompanion.id,
-          messages: [{
-            id: `msg-${Date.now()}`,
-            content: greetingContent,
-            role: 'assistant',
-            timestamp: Date.now(),
-            emotion: openingMessage ? 'neutral' : 'loving',
-          }],
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        };
-        addSession(newSession);
-        setCurrentSession(newSession);
-      }
-    }
-  }, [currentCompanion, currentSession, sessions, addSession, setCurrentSession]);
 
   // Daily reset check
   useEffect(() => {
     if (!currentCompanion) return;
-    if (shouldResetDailyTasks(currentCompanion.affection.lastDailyReset)) {
-      resetDailyTasks(currentCompanion.id);
-    }
+    resetDailyTasks(currentCompanion.id);
   }, [currentCompanion?.id]);
 
-  const handleSend = async (text?: string) => {
-    const sendText = text || inputText;
-    if (!sendText.trim() || !currentCompanion || !currentSession) return;
-
-    const userMessage: Message = {
-      id: `msg-${Date.now()}`,
-      content: sendText,
-      role: 'user',
-      timestamp: Date.now(),
-    };
-
-    addMessage(currentSession.id, userMessage);
-    setInputText('');
-    setQuickReplies([]);
-    setShowInput(false);
-    setIsTyping(true);
-
-    if (!hasUsableModelConfig(modelConfig)) {
-      addMessage(currentSession.id, {
-        id: `msg-${Date.now() + 1}`,
-        content: '请先在设置里的大模型配置中填写 Base URL、API Key 和模型名。',
-        role: 'assistant',
-        timestamp: Date.now(),
-      });
-      setIsTyping(false);
-      return;
-    }
-
-    try {
-      const latestCompanion = useAppStore.getState().currentCompanion || currentCompanion;
-      const systemPrompt = buildSystemPrompt(latestCompanion);
-
-      const historyMessages = currentSession.messages
-        .filter((msg: Message) => msg.role !== 'assistant' || msg.id !== currentSession.messages[0]?.id);
-      const recentMessages = historyMessages.slice(-9);
-
-      const messages: MimoMessage[] = [];
-
-      if (historyMessages.length > 9 && currentCompanion.memory.sessionSummaries.length > 0) {
-        const latestSummary = currentCompanion.memory.sessionSummaries[currentCompanion.memory.sessionSummaries.length - 1];
-        const summaryParts = [latestSummary.summary];
-        if (latestSummary.keyEvents.length > 0) summaryParts.push(`关键事件: ${latestSummary.keyEvents.join('、')}`);
-        if (latestSummary.emotionTrend) summaryParts.push(`情绪趋势: ${latestSummary.emotionTrend}`);
-        messages.push({ role: 'system' as const, content: `【之前对话摘要】${summaryParts.join('；')}` });
-      }
-
-      recentMessages.forEach((msg: Message) => {
-        messages.push({ role: msg.role, content: msg.content });
-      });
-
-      messages.push({ role: 'user', content: sendText });
-
-      const responseText = await mimoClient.chat(messages, systemPrompt, modelConfig.model, modelConfig);
-
-      const assistantMessage: Message = {
-        id: `msg-${Date.now() + 1}`,
-        content: responseText,
-        role: 'assistant',
-        timestamp: Date.now(),
-      };
-
-      addMessage(currentSession.id, assistantMessage);
-      setQuickReplies(getQuickReplies(responseText));
-
-      // Post-processing
-      const affectionChange = calculateAffectionChange(sendText, responseText, currentCompanion.affection.level);
-      addAffectionPoints(currentCompanion.id, affectionChange);
-
-      const allMessages = [...currentSession.messages, userMessage, assistantMessage];
-      const newFacts = await extractCharacterFacts(allMessages, modelConfig);
-      newFacts.forEach((fact) => addRevealedFact(currentCompanion.id, fact));
-
-      if (allMessages.length > 0 && allMessages.length % 10 === 0) {
-        const summary = await generateSessionSummary(allMessages, modelConfig);
-        if (summary) addSessionSummary(currentCompanion.id, summary);
-      }
-
-      const relationshipDelta = calculateRelationshipDelta(sendText, responseText, currentCompanion.characterCard.basePersonality);
-      if (Object.keys(relationshipDelta).length > 0) updateRelationshipDimensions(currentCompanion.id, relationshipDelta);
-
-      const { emotion, intensity } = detectEmotionFromText(responseText);
-      const newEmotionalState = updateEmotionalState(currentCompanion.emotionalDepth.state, emotion, intensity);
-      updateEmotionalStateStore(currentCompanion.id, newEmotionalState);
-      addEmotionalHistoryEntry(currentCompanion.id, { emotion, intensity, trigger: sendText.slice(0, 50), timestamp: Date.now() });
-
-      if (emotion !== 'neutral') {
-        addEmotionalMemory(currentCompanion.id, { id: `emo-${Date.now()}`, content: sendText.slice(0, 50), emotion, intensity, timestamp: Date.now() });
-      }
-
-      // Auto-complete tasks
-      const userMessageCount = allMessages.filter((m) => m.role === 'user').length;
-      const completedTaskIds = detectTaskCompletion(sendText, userMessageCount);
-      completedTaskIds.forEach((taskId) => {
-        const task = currentCompanion.affection.dailyTasks.find((t) => t.id === taskId);
-        if (task && !task.completed) {
-          completeDailyTask(currentCompanion.id, taskId);
-          addAffectionPoints(currentCompanion.id, task.reward);
-          setNewTask({ name: task.name, reward: task.reward });
-          setTimeout(() => setNewTask(null), 3000);
+  const handleSend = async (text?: string, retry?: Message, voice = false): Promise<string | undefined> => {
+    const result = await sendTurn({
+      text: text ?? (voice ? '' : inputText),
+      retry,
+      voice,
+      onStart: () => {
+        if (!retry && !voice) {
+          setInputText('');
+          setShowInput(false);
         }
-      });
-
-      // TTS auto-play (placeholder - would need TTS integration)
-      // if (user.preferences.ttsEnabled) {
-      //   const audio = await mimoClient.tts(responseText, currentCompanion.voiceId);
-      //   playAudio(audio);
-      // }
-    } catch (error) {
-      console.error('Drive chat error:', error);
-      addMessage(currentSession.id, {
-        id: `msg-${Date.now() + 1}`,
-        content: '抱歉，我暂时无法回复。',
-        role: 'assistant',
-        timestamp: Date.now(),
-      });
-    } finally {
-      setIsTyping(false);
+        setQuickReplies([]);
+      },
+    });
+    if (!result) return;
+    const { assistantMessage, task } = result;
+    setQuickReplies(getQuickReplies(assistantMessage.content));
+    if (task) {
+      setNewTask(task);
+      setTimeout(() => setNewTask(null), 3000);
     }
+    return assistantMessage.content;
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
   };
 
-  const toggleRecording = () => {
-    setIsRecording(!isRecording);
-  };
-
   const handleSelectCompanion = (companion: typeof companions[0]) => {
     setCurrentCompanion(companion);
-    const existingSession = sessions.find((s) => s.companionId === companion.id);
-    if (existingSession) {
-      setCurrentSession(existingSession);
-    } else {
-      const openingMessage = getOpeningMessage(companion.openingStrategy);
-      const greetingContent = openingMessage || companion.greeting;
-      const newSession: any = {
-        id: `session-${Date.now()}`,
-        companionId: companion.id,
-        messages: [{
-          id: `msg-${Date.now()}`,
-          content: greetingContent,
-          role: 'assistant',
-          timestamp: Date.now(),
-          emotion: openingMessage ? 'neutral' : 'loving',
-        }],
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      addSession(newSession);
-      setCurrentSession(newSession);
-    }
+    setQuickReplies([]);
     setShowSelector(false);
   };
 
@@ -316,11 +144,7 @@ export default function DrivePage() {
                   }`}
                 >
                   <div className="w-20 h-20 rounded-full bg-gradient-to-br from-orange-400 to-amber-500 flex items-center justify-center overflow-hidden shadow-lg">
-                    {c.avatar.startsWith('data:') ? (
-                      <img src={c.avatar} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-4xl">{c.avatar}</span>
-                    )}
+                    <div className="flex h-full w-full items-center justify-center text-4xl"><CompanionAvatar companion={c} /></div>
                   </div>
                   <div className="text-center">
                     <p className="text-lg font-bold">{c.name}</p>
@@ -337,6 +161,7 @@ export default function DrivePage() {
 
   const lastAssistantMsg = [...(currentSession?.messages || [])].reverse().find((m) => m.role === 'assistant');
   const currentEmotion = currentCompanion.emotionalDepth.state.currentEmotion;
+  const figure = getFigure(currentCompanion.figure);
 
   return (
     <div className="h-screen flex flex-col bg-gray-950 text-white select-none overflow-hidden">
@@ -364,24 +189,24 @@ export default function DrivePage() {
       </div>
 
       {/* Center Area */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 overflow-hidden">
-        {/* Avatar */}
-        <motion.div
-          animate={isTyping ? { scale: [1, 1.05, 1] } : {}}
-          transition={{ duration: 1.5, repeat: isTyping ? Infinity : 0 }}
-          className="mb-4"
-        >
-          <div className="w-28 h-28 rounded-full bg-gradient-to-br from-orange-400 to-amber-500 flex items-center justify-center overflow-hidden shadow-lg shadow-orange-500/20">
-            {currentCompanion.avatar.startsWith('data:') ? (
-              <img src={currentCompanion.avatar} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <span className="text-6xl">{currentCompanion.avatar}</span>
-            )}
+      <div className="flex-1 flex flex-col items-center justify-start px-6 overflow-y-auto [&>*]:shrink-0 before:my-auto after:my-auto">
+        {figure ? (
+          <FigureStage figure={figure.id} emotion={currentEmotion} thinking={isTyping} className="w-full max-w-sm h-[clamp(128px,30dvh,320px)] mb-2" />
+        ) : (
+          <div className="mb-4 w-28 h-28 rounded-full bg-gradient-to-br from-orange-400 to-amber-500 flex items-center justify-center text-6xl overflow-hidden shadow-lg shadow-orange-500/20">
+            <CompanionAvatar companion={currentCompanion} />
           </div>
-        </motion.div>
+        )}
 
         {/* Name */}
         <h1 className="text-2xl font-bold mb-6">{currentCompanion.name}</h1>
+        {sendError && (
+          <div role="alert" className="mb-4 text-center text-amber-200">
+            {sendError}
+            {outgoing && <button className="p-2 underline" onClick={() => handleSend(undefined, outgoing)}>重试</button>}
+            <button className="p-2 underline" onClick={() => navigate('/chat')}>返回聊天查看</button>
+          </div>
+        )}
 
         {/* Latest Message */}
         <div className="w-full max-w-lg mb-6">
@@ -458,11 +283,11 @@ export default function DrivePage() {
                 onKeyDown={handleKeyPress}
                 placeholder="输入消息..."
                 autoFocus
-                className="flex-1 px-5 py-4 rounded-2xl bg-white/10 border border-white/20 text-white text-lg placeholder-gray-500 focus:outline-none focus:border-orange-400"
+                className="min-w-0 flex-1 px-5 py-4 rounded-2xl bg-white/10 border border-white/20 text-white text-lg placeholder-gray-500 focus:outline-none focus:border-orange-400"
               />
               <button
                 onClick={() => handleSend()}
-                disabled={!inputText.trim()}
+                disabled={isTyping || !inputText.trim()}
                 className={`p-4 rounded-2xl transition-all ${
                   inputText.trim()
                     ? 'bg-orange-500 hover:bg-orange-600'
@@ -485,18 +310,13 @@ export default function DrivePage() {
               className="flex flex-col items-center gap-3"
             >
               <button
-                onClick={toggleRecording}
-                className={`w-20 h-20 rounded-full flex items-center justify-center transition-all ${
-                  isRecording
-                    ? 'bg-red-500 shadow-lg shadow-red-500/30 animate-pulse'
-                    : 'bg-gradient-to-br from-orange-500 to-amber-500 shadow-lg shadow-orange-500/30 hover:scale-105'
-                }`}
+                aria-label="语音通话"
+                title="语音通话"
+                onClick={() => setCallOpen(true)}
+                disabled={!currentSession || isTyping || !!(sendError && outgoing)}
+                className="w-20 h-20 rounded-full flex items-center justify-center transition-all bg-gradient-to-br from-orange-500 to-amber-500 shadow-lg shadow-orange-500/30 enabled:hover:scale-105 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {isRecording ? (
-                  <MicOff className="w-9 h-9" />
-                ) : (
-                  <Mic className="w-9 h-9" />
-                )}
+                <Mic className="w-9 h-9" />
               </button>
               <button
                 onClick={() => { setShowInput(true); setTimeout(() => inputRef.current?.focus(), 100); }}
@@ -513,6 +333,14 @@ export default function DrivePage() {
         task={newTask}
         onDismiss={() => setNewTask(null)}
       />
+      {callOpen && (
+        <VoicePanel
+          mode="call"
+          companion={currentCompanion}
+          onSend={text => handleSend(text, undefined, true)}
+          onClose={() => setCallOpen(false)}
+        />
+      )}
     </div>
   );
 }

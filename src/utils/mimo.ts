@@ -66,6 +66,7 @@ class MimoClient {
 
     const response = await fetch(`${this.getConfiguredBaseUrl(config)}/v1/chat/completions`, {
       method: 'POST',
+      signal: AbortSignal.timeout?.(90_000),
       headers: this.getConfiguredHeaders(config),
       body: JSON.stringify({
         model: config.model,
@@ -143,6 +144,7 @@ class MimoClient {
     const baseUrl = this.getConfiguredBaseUrl(activeConfig);
     const response = await fetch(`${baseUrl}/v1/messages`, {
       method: 'POST',
+      signal: AbortSignal.timeout?.(90_000),
       headers: this.getConfiguredHeaders(activeConfig),
       body: JSON.stringify(body),
     });

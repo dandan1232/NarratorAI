@@ -1,16 +1,17 @@
 import { useState, useEffect } from 'react';
+import { CompanionAvatar } from './CompanionAvatar';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppStore } from '../stores/useAppStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   MessageCircle,
+  Home,
   Settings,
   Mic,
   Users,
   Plus,
   ChevronLeft,
   ChevronRight,
-  Sparkles,
   Trash2,
   Heart,
   Menu,
@@ -46,6 +47,7 @@ export default function Sidebar() {
 
   const menuItems = [
     { icon: MessageCircle, label: '聊天', path: '/chat', view: 'chat' as const },
+    { icon: Home, label: '陪伴小屋', path: '/room', view: 'room' as const },
     { icon: Users, label: '伙伴', path: '/companions', view: 'companions' as const },
     { icon: Mic, label: '声音', path: '/voice', view: 'voice' as const },
     { icon: Settings, label: '设置', path: '/settings', view: 'settings' as const },
@@ -92,6 +94,7 @@ export default function Sidebar() {
       {isMobile && (
         <button
           onClick={() => setIsMobileOpen(true)}
+          aria-label="打开菜单"
           className="fixed top-4 left-4 z-40 p-2 rounded-lg bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl shadow-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
         >
           <Menu className="w-6 h-6 text-gray-700 dark:text-gray-300" />
@@ -120,7 +123,7 @@ export default function Sidebar() {
         transition={{ duration: 0.3, ease: 'easeInOut' }}
         className={`${
           isMobile ? 'fixed left-0 top-0 z-50' : 'relative'
-        } h-screen bg-white/80 dark:bg-gray-800/90 backdrop-blur-xl border-r border-white/20 dark:border-gray-700/50 shadow-lg flex flex-col transition-colors`}
+        } h-dvh overflow-x-hidden overflow-y-auto bg-white/80 dark:bg-gray-800/90 backdrop-blur-xl border-r border-white/20 dark:border-gray-700/50 shadow-lg flex flex-col transition-colors`}
       >
         {/* Header */}
         <div className="p-4 border-b border-gray-100 dark:border-gray-700">
@@ -134,9 +137,7 @@ export default function Sidebar() {
                   className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity"
                   onClick={() => navigate('/')}
                 >
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 flex items-center justify-center">
-                    <Sparkles className="w-5 h-5 text-white" />
-                  </div>
+                  <img width="40" height="40" src="/shengyue.svg" alt="" />
                   <div>
                     <h1 className="text-lg font-bold gradient-text">声悦</h1>
                     <p className="text-xs text-gray-500 dark:text-gray-400">NarratorAI</p>
@@ -219,7 +220,7 @@ export default function Sidebar() {
                     )}
                   </h3>
                   <button
-                    onClick={() => handleNavigate('/setup')}
+                    onClick={() => navigate('/setup', { state: { mode: 'add_companion', from: location.pathname } })}
                     className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                     title="创建新伙伴"
                   >
@@ -246,11 +247,7 @@ export default function Sidebar() {
                         onClick={() => handleSelectCompanion(companion)}
                       >
                         <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-200 to-amber-200 dark:from-orange-800 dark:to-amber-800 flex items-center justify-center text-lg shrink-0 overflow-hidden">
-                          {companion.avatar.startsWith('data:') ? (
-                            <img src={companion.avatar} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            companion.avatar
-                          )}
+                          <CompanionAvatar companion={companion} />
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="font-medium text-gray-800 dark:text-gray-100 truncate">{companion.name}</p>
@@ -296,11 +293,7 @@ export default function Sidebar() {
                   title={companion.name}
                 >
                   <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-200 to-amber-200 dark:from-orange-800 dark:to-amber-800 flex items-center justify-center text-sm overflow-hidden">
-                    {companion.avatar.startsWith('data:') ? (
-                      <img src={companion.avatar} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      companion.avatar
-                    )}
+                    <CompanionAvatar companion={companion} />
                   </div>
                 </button>
               ))}
@@ -333,7 +326,7 @@ export default function Sidebar() {
             >
               <div className="text-center mb-4">
                 <div className="w-16 h-16 mx-auto mb-3 rounded-full bg-red-50 dark:bg-red-900/30 flex items-center justify-center">
-                  <span className="text-3xl">{deleteTarget.avatar}</span>
+                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full text-3xl"><CompanionAvatar companion={deleteTarget} /></span>
                 </div>
                 <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-100">
                   删除 {deleteTarget.name}？

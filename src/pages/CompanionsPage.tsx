@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CompanionAvatar } from '../components/CompanionAvatar';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../stores/useAppStore';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -60,15 +61,15 @@ export default function CompanionsPage() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-3 sm:p-6">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         className="max-w-4xl mx-auto"
       >
-        <div className="flex items-center justify-between mb-8">
+        <div className="flex items-center justify-between mb-8 pl-14 md:pl-0">
           <div>
-            <h1 className="text-3xl font-bold gradient-text mb-2">我的伙伴</h1>
+            <h1 className="text-xl md:text-3xl font-bold gradient-text mb-2">我的伙伴</h1>
             <p className="text-gray-600 dark:text-gray-400">
               {companions.length > 0 ? `共 ${companions.length} 位伙伴` : '还没有伙伴，创建一个吧'}
             </p>
@@ -134,11 +135,7 @@ export default function CompanionsPage() {
                   <div className="flex items-start gap-4">
                     {/* Avatar */}
                     <div className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${levelColors[companion.affection?.level || 'stranger']} flex items-center justify-center text-3xl shrink-0 overflow-hidden`}>
-                      {companion.avatar.startsWith('data:') ? (
-                        <img src={companion.avatar} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        companion.avatar
-                      )}
+                      <CompanionAvatar companion={companion} />
                     </div>
 
                     <div className="flex-1 min-w-0">
@@ -229,7 +226,7 @@ export default function CompanionsPage() {
             >
               <div className="text-center mb-4">
                 <div className="w-16 h-16 mx-auto mb-3 rounded-full bg-red-50 dark:bg-red-900/30 flex items-center justify-center">
-                  <span className="text-3xl">{deleteTarget.avatar}</span>
+                  <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full text-3xl"><CompanionAvatar companion={deleteTarget} /></span>
                 </div>
                 <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-100">
                   删除 {deleteTarget.name}？

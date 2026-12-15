@@ -1,7 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../stores/useAppStore';
-import { Companion, ModelApiFormat } from '../types';
+import { Companion, FigureId, ModelApiFormat } from '../types';
+import { FigurePicker } from '../components/FigurePicker';
+import { FigureStage } from '../components/FigureStage';
+import { getFigure } from '../figures/catalog';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   User,
@@ -30,7 +33,7 @@ const steps = [
   { id: 1, title: '模型配置', icon: KeyRound },
   { id: 2, title: '昵称设置', icon: User },
   { id: 3, title: '选择伙伴', icon: Heart },
-  { id: 4, title: '个性定制', icon: Sparkles },
+  { id: 4, title: '形象与性格', icon: Sparkles },
   { id: 5, title: '开始聊天', icon: MessageCircle },
 ];
 
@@ -102,12 +105,20 @@ export default function SetupPage() {
   const location = useLocation();
   const isAddCompanion = location.state?.mode === 'add_companion';
   const returnTo = location.state?.from || '/';
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [currentStep, setCurrentStep] = useState(isAddCompanion ? 3 : 1);
   const [nickname, setNickname] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
+  const [figure, setFigure] = useState<FigureId | undefined>(() => getFigure(location.state?.figure)?.id ?? 'chestnut');
+  const [customName, setCustomName] = useState<string>();
   const [customPersonality, setCustomPersonality] = useState('');
+  const template = selectedTemplate === customCompanionTemplate.id
+    ? customCompanionTemplate
+    : companionTemplates.find((item) => item.id === selectedTemplate);
+  const defaultName = getFigure(figure)?.name ?? template?.name ?? '';
+  const companionName = customName?.trim() || defaultName;
   const navigate = useNavigate();
-  const { setUser, addCompanion, setCurrentCompanion, setCurrentView, setInitialized, user, modelConfig, updateModelConfig } = useAppStore();
+  const { setUser, addCompanion, setCurrentCompanion, setCurrentSession, setCurrentView, setInitialized, user, modelConfig, updateModelConfig } = useAppStore();
   const [modelBaseUrl, setModelBaseUrl] = useState(modelConfig.baseUrl);
   const [modelApiKey, setModelApiKey] = useState(modelConfig.apiKey);
   const [modelName, setModelName] = useState(modelConfig.model);
@@ -138,7 +149,7 @@ export default function SetupPage() {
       setCurrentStep(currentStep - 1);
       return;
     }
-    navigate(returnTo, { replace: true });
+    navigate(returnTo, { replace: true, state: { figure } });
   };
 
   const handleComplete = () => {
@@ -154,22 +165,20 @@ export default function SetupPage() {
             theme: 'light',
             language: 'zh',
             ttsEnabled: true,
-            autoPlayVoice: true,
           },
         });
       }
     }
 
     // Create companion
-    const template = selectedTemplate === customCompanionTemplate.id
-      ? customCompanionTemplate
-      : companionTemplates.find((t) => t.id === selectedTemplate);
     if (template) {
       const newCompanion: Companion = {
         id: `companion-${Date.now()}`,
-        name: template.name,
+        name: companionName,
         avatar: template.avatar,
-        personality: customPersonality || template.personality,
+        figure,
+        room: location.state?.room,
+        personality: customPersonality.trim() || template.personality,
         relationship: template.relationship,
         description: template.description,
         traits: template.traits,
@@ -188,13 +197,14 @@ export default function SetupPage() {
       };
       addCompanion(newCompanion);
       setCurrentCompanion(newCompanion);
+      setCurrentSession(null);
     }
 
     if (!isAddCompanion) {
       setInitialized(true);
     }
     setCurrentView('chat');
-    navigate('/chat');
+    navigate('/chat', { replace: true });
   };
 
   const renderStep = () => {
@@ -245,7 +255,10 @@ export default function SetupPage() {
                 <input
                   type="url"
                   value={modelBaseUrl}
-                  onChange={(e) => setModelBaseUrl(e.target.value)}
+                  onChange={(e) => {
+                    if (modelApiKey === modelConfig.apiKey && e.target.value.trim() !== modelConfig.baseUrl) setModelApiKey('');
+                    setModelBaseUrl(e.target.value);
+                  }}
                   placeholder={modelApiFormat === 'openai' ? 'https://api.openai.com' : 'https://你的-mimo-api'}
                   className="w-full px-4 py-3 rounded-xl border-2 border-orange-200 dark:border-gray-600 focus:border-orange-400 dark:focus:border-orange-500 focus:outline-none bg-white dark:bg-gray-700 dark:text-gray-100 transition-colors"
                 />
@@ -257,7 +270,7 @@ export default function SetupPage() {
                   type="password"
                   value={modelApiKey}
                   onChange={(e) => setModelApiKey(e.target.value)}
-                  placeholder="仅保存在当前浏览器本地"
+                  placeholder={modelBaseUrl.trim() !== modelConfig.baseUrl && modelConfig.apiKey ? '地址已变更，请重新填写密钥' : '仅保存在当前浏览器本地'}
                   className="w-full px-4 py-3 rounded-xl border-2 border-orange-200 dark:border-gray-600 focus:border-orange-400 dark:focus:border-orange-500 focus:outline-none bg-white dark:bg-gray-700 dark:text-gray-100 transition-colors"
                 />
               </div>
@@ -315,17 +328,18 @@ export default function SetupPage() {
           >
             <div className="text-center">
               <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-gray-100 mb-2">
-                选择你的陪伴伙伴
+                你们是什么关系？
               </h2>
-              <p className="text-sm md:text-base text-gray-600 dark:text-gray-300">选择一个你喜欢的伙伴类型，或者自定义一个</p>
+              <p className="text-sm md:text-base text-gray-600 dark:text-gray-300">先选相处方式，下一步再选形象、取名字。</p>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
               <button
                 onClick={() => setSelectedTemplate(customCompanionTemplate.id)}
+                aria-pressed={selectedTemplate === customCompanionTemplate.id}
                 className={`relative p-4 md:p-6 rounded-2xl transition-all duration-300 ${
                   selectedTemplate === customCompanionTemplate.id
-                    ? 'bg-gradient-to-br from-orange-100 to-amber-100 border-2 border-orange-300 shadow-lg scale-105'
+                    ? 'bg-orange-100 dark:bg-orange-900/40 border-2 border-orange-300'
                     : 'glass hover:shadow-md border border-dashed border-orange-200 dark:border-orange-700/50'
                 }`}
               >
@@ -349,9 +363,10 @@ export default function SetupPage() {
                 <button
                   key={template.id}
                   onClick={() => setSelectedTemplate(template.id)}
+                  aria-pressed={selectedTemplate === template.id}
                   className={`relative p-4 md:p-6 rounded-2xl transition-all duration-300 ${
                     selectedTemplate === template.id
-                      ? 'bg-gradient-to-br from-orange-100 to-amber-100 border-2 border-orange-300 shadow-lg scale-105'
+                      ? 'bg-orange-100 dark:bg-orange-900/40 border-2 border-orange-300'
                       : 'glass hover:shadow-md'
                   }`}
                 >
@@ -362,7 +377,7 @@ export default function SetupPage() {
                   )}
                   <div className="text-2xl md:text-4xl mb-2 md:mb-3">{template.avatar}</div>
                   <h3 className="font-semibold text-gray-800 dark:text-gray-100 text-sm md:text-base">{template.name}</h3>
-                  <p className="text-[10px] md:text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">{template.relationship}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{template.traits.slice(0, 2).join(' · ')}</p>
                 </button>
               ))}
             </div>
@@ -376,48 +391,43 @@ export default function SetupPage() {
             initial={{ opacity: 0, x: 50 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -50 }}
-            className="space-y-4 md:space-y-6"
+            className="w-full space-y-5"
           >
-            <div className="text-center">
-              <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-gray-100 mb-2">
-                定制个性特点
-              </h2>
-              <p className="text-sm md:text-base text-gray-600 dark:text-gray-300">
-                {selectedTemplate === customCompanionTemplate.id
-                  ? '写下你希望 TA 拥有的性格、说话方式和相处边界'
-                  : '描述你希望伙伴具有的性格特点，或者使用默认设置'}
-              </p>
-            </div>
-
-            <div className="max-w-md mx-auto">
-              {selectedTemplate && selectedTemplate !== customCompanionTemplate.id && (
-                <div className="mb-4 md:mb-6 p-3 md:p-4 rounded-2xl bg-gradient-to-r from-orange-50 to-amber-50">
-                  <h4 className="font-semibold text-gray-800 dark:text-gray-100 mb-2 text-sm md:text-base">默认性格特点：</h4>
-                  <div className="flex flex-wrap gap-1.5 md:gap-2">
-                    {companionTemplates
-                      .find((t) => t.id === selectedTemplate)
-                      ?.traits.map((trait) => (
-                        <span
-                          key={trait}
-                          className="px-2 md:px-3 py-0.5 md:py-1 rounded-full bg-white text-xs md:text-sm text-orange-600 border border-orange-200 dark:border-gray-600"
-                        >
-                          {trait}
-                        </span>
-                      ))}
-                  </div>
+            <h2 className="text-center text-xl md:text-2xl font-bold text-gray-800 dark:text-gray-100">
+              选个形象，给伙伴取个名字
+            </h2>
+            <div className="grid items-center gap-5 md:grid-cols-2 md:gap-8">
+              <FigurePicker value={figure} onChange={setFigure} />
+              <div className="space-y-4 text-sm font-medium text-gray-700 dark:text-gray-200">
+                <div>
+                  <label htmlFor="companion-name">伙伴名字</label>
+                  <input
+                    id="companion-name"
+                    value={customName ?? defaultName}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    onBlur={() => setCustomName(customName?.trim() || undefined)}
+                    placeholder={defaultName}
+                    className="mt-2 w-full px-4 py-3 rounded-xl border-2 border-orange-200 dark:border-gray-600 focus:border-orange-400 focus:outline-none bg-white dark:bg-gray-700 dark:text-gray-100"
+                  />
                 </div>
-              )}
-
-              <textarea
-                value={customPersonality}
-                onChange={(e) => setCustomPersonality(e.target.value)}
-                placeholder={
-                  selectedTemplate === customCompanionTemplate.id
-                    ? '例如：慢热但真诚，讲话简洁，有一点毒舌，会记住我的重要计划...'
-                    : '描述你想要的性格特点，例如：温柔、幽默、善解人意...'
-                }
-                className="w-full h-24 md:h-32 px-3 md:px-4 py-2 md:py-3 rounded-2xl border-2 border-orange-200 dark:border-gray-600 focus:border-orange-400 dark:focus:border-orange-500 focus:outline-none bg-white dark:bg-gray-700 dark:text-gray-100 resize-none transition-colors text-sm md:text-base"
-              />
+                <div>
+                  <label htmlFor="companion-personality">性格和说话方式</label>
+                  <textarea
+                    id="companion-personality"
+                    value={customPersonality}
+                    onChange={(e) => setCustomPersonality(e.target.value)}
+                    placeholder={selectedTemplate === customCompanionTemplate.id
+                      ? '比如慢热、真诚，喜欢用短句，偶尔开玩笑。'
+                      : template?.personality}
+                    className="mt-2 w-full h-24 px-4 py-3 rounded-xl border-2 border-orange-200 dark:border-gray-600 focus:border-orange-400 focus:outline-none bg-white dark:bg-gray-700 dark:text-gray-100 resize-none"
+                  />
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {selectedTemplate === customCompanionTemplate.id
+                      ? '可以写下你希望彼此遵守的相处边界。'
+                      : `留空会使用「${template?.name}」的默认性格。`}
+                  </p>
+                </div>
+              </div>
             </div>
           </motion.div>
         );
@@ -429,35 +439,17 @@ export default function SetupPage() {
             initial={{ opacity: 0, x: 50 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -50 }}
-            className="space-y-4 md:space-y-6 text-center"
+            className="w-full space-y-4 text-center"
           >
-            <div className="w-20 h-20 md:w-24 md:h-24 mx-auto mb-4 md:mb-6 rounded-full bg-gradient-to-br from-orange-200 to-amber-200 flex items-center justify-center animate-float">
-              <div className="w-16 h-16 md:w-20 md:h-20 rounded-full bg-gradient-to-br from-orange-300 to-amber-300 flex items-center justify-center">
-                <Heart className="w-8 h-8 md:w-10 md:h-10 text-white" />
-              </div>
-            </div>
-
-            <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-gray-100 mb-2">
-              一切准备就绪
+            {figure
+              ? <FigureStage figure={figure} className="h-48 w-full" />
+              : <span className="block text-6xl">{template?.avatar}</span>}
+            <h2 className="break-all text-xl md:text-2xl font-bold text-gray-800 dark:text-gray-100">
+              {companionName}准备好啦
             </h2>
-            <p className="text-sm md:text-base text-gray-600 dark:text-gray-300 max-w-md mx-auto">
-              {isAddCompanion ? '新的陪伴伙伴' : nickname || '用户'}已经准备好了。
-              点击开始，开启你们的对话之旅。
+            <p className="break-words text-sm md:text-base text-gray-600 dark:text-gray-300 max-w-md mx-auto">
+              {template?.name} · {customPersonality.trim() || template?.personality}
             </p>
-
-            {selectedTemplate && (
-              <div className="inline-flex items-center gap-2 md:gap-3 px-4 md:px-6 py-2 md:py-3 rounded-full bg-white shadow-sm">
-                <span className="text-xl md:text-2xl">
-                  {companionTemplates.find((t) => t.id === selectedTemplate)?.avatar}
-                  {selectedTemplate === customCompanionTemplate.id && customCompanionTemplate.avatar}
-                </span>
-                <span className="font-medium text-gray-800 dark:text-gray-100 text-sm md:text-base">
-                  {selectedTemplate === customCompanionTemplate.id
-                    ? customCompanionTemplate.name
-                    : companionTemplates.find((t) => t.id === selectedTemplate)?.name}
-                </span>
-              </div>
-            )}
           </motion.div>
         );
 
@@ -467,11 +459,11 @@ export default function SetupPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 md:p-8 overflow-y-auto">
+    <div ref={scrollRef} className="h-full flex flex-col overflow-y-auto overflow-x-hidden p-3 sm:p-6">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="max-w-2xl w-full py-8"
+        className={`m-auto w-full shrink-0 ${currentStep === 4 ? 'max-w-4xl' : 'max-w-2xl'}`}
       >
         <div className="mb-4 md:mb-6 flex items-center justify-between">
           <button
@@ -481,19 +473,19 @@ export default function SetupPage() {
             <ArrowLeft className="w-4 h-4" />
             返回
           </button>
-          <div className="text-xs text-gray-400 dark:text-gray-500">
-            {isAddCompanion ? '新增伙伴' : '首次初始化'}
+          <div aria-live="polite" className="text-sm text-gray-600 dark:text-gray-300">
+            {steps[currentStep - 1].title} · {isAddCompanion ? currentStep - 2 : currentStep} / {isAddCompanion ? 3 : 5}
           </div>
         </div>
 
         {/* Progress Steps */}
-        <div className="flex items-center justify-center mb-8 md:mb-12 overflow-x-auto">
+        <div aria-hidden="true" className="flex items-center justify-center mb-5 md:mb-8">
           {steps
             .filter((step) => !isAddCompanion || step.id >= 3)
             .map((step, index, visibleSteps) => (
             <div key={step.id} className="flex items-center">
               <div
-                className={`w-10 h-10 md:w-12 md:h-12 rounded-full flex items-center justify-center transition-all duration-300 ${
+                className={`w-8 h-8 md:w-11 md:h-11 rounded-full flex items-center justify-center transition-all duration-300 ${
                   currentStep >= step.id
                     ? 'bg-gradient-to-r from-orange-500 to-amber-600 text-white shadow-lg'
                     : 'bg-gray-200 dark:bg-gray-600 text-gray-500 dark:text-gray-400 dark:text-gray-500'
@@ -507,7 +499,7 @@ export default function SetupPage() {
               </div>
               {index < visibleSteps.length - 1 && (
                 <div
-                  className={`w-8 md:w-20 h-1 mx-1 md:mx-2 transition-colors duration-300 ${
+                  className={`w-5 sm:w-14 md:w-20 h-1 mx-1 md:mx-2 transition-colors duration-300 ${
                     currentStep > step.id ? 'bg-orange-500' : 'bg-gray-200 dark:bg-gray-600'
                   }`}
                 />
@@ -517,23 +509,20 @@ export default function SetupPage() {
         </div>
 
         {/* Step Content */}
-        <div className="glass rounded-3xl p-4 md:p-8 mb-6 md:mb-8 min-h-[250px] md:min-h-[300px] flex items-center justify-center">
-          <AnimatePresence mode="wait">{renderStep()}</AnimatePresence>
+        <div className="glass rounded-3xl p-4 md:p-8 mb-5 min-h-[250px] flex items-center justify-center [&>*]:min-w-0">
+          <AnimatePresence mode="wait" onExitComplete={() => scrollRef.current?.scrollTo(0, 0)}>
+            {renderStep()}
+          </AnimatePresence>
         </div>
 
         {/* Navigation Buttons */}
         <div className="flex justify-between">
           <button
             onClick={handleBack}
-            disabled={currentStep === 1}
-            className={`flex items-center gap-2 px-4 md:px-6 py-2 md:py-3 rounded-xl transition-all duration-200 text-sm md:text-base ${
-              currentStep === 1
-                ? 'opacity-50 cursor-not-allowed text-gray-400 dark:text-gray-500'
-                : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100'
-            }`}
+            className="flex items-center gap-2 px-4 md:px-6 py-3 rounded-xl text-sm md:text-base text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
             <ArrowLeft className="w-4 h-4" />
-            上一步
+            {currentStep === 1 ? '返回首页' : isAddCompanion && currentStep === 3 ? '取消' : '上一步'}
           </button>
 
           {currentStep < 5 ? (

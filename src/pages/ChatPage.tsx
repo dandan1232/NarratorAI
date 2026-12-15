@@ -1,16 +1,25 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import VoicePanel from '../components/VoicePanel';
+import { CompanionAvatar } from '../components/CompanionAvatar';
+import { FigureStage } from '../components/FigureStage';
+import { getFigure, moods } from '../figures/catalog';
+import { useReadAloud } from '../hooks/useReadAloud';
+import { useChatTurn } from '../hooks/useChatTurn';
 import { useAppStore } from '../stores/useAppStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Send,
   Mic,
-  MicOff,
+  Phone,
+  Home,
   Image,
   Smile,
   MoreVertical,
-  Play,
   Volume2,
-  Loader2,
+  Square,
+  Box,
+  Shirt,
   ChevronDown,
   Copy,
   Trash2,
@@ -18,35 +27,13 @@ import {
 } from 'lucide-react';
 import { Message, RevealedFact } from '../types';
 import { useSticker } from '../hooks/useSticker';
-import { mimoClient, MimoMessage } from '../utils/mimo';
-import {
-  calculateAffectionChange,
-  generateSessionSummary,
-  updateEmotionalState,
-  checkAchievements,
-  checkCharacterCardAchievements,
-  getOpeningMessage,
-  getWorldState,
-  detectStressSource,
-  calculateStressDecay,
-  detectTaskCompletion,
-  shouldResetDailyTasks,
-} from '../utils/characterAnalyzer';
-import {
-  buildStructuredTurnPrompt,
-  calculateEffectiveDelta,
-  createFallbackTurnResult,
-  enumDeltaToNumber,
-  parseTurnJson,
-  validateStructuredTurnResult,
-} from '../utils/turnEngine';
-import { collapseCityFromText, fetchWttrWeather } from '../utils/worldSync';
+import { getWorldState, calculateStressDecay, getDailyMessageCount } from '../utils/characterAnalyzer';
+import { fetchWttrWeather } from '../utils/worldSync';
 import { AffectionDisplay } from '../components/AffectionDisplay';
 import { RelationshipPanel } from '../components/RelationshipPanel';
 import { CollectionToast } from '../components/CollectionToast';
 import { AchievementToast } from '../components/AchievementToast';
 import { TaskToast } from '../components/TaskToast';
-import { hasUsableModelConfig } from '../utils/modelConfig';
 
 // 日期格式化
 function formatDateLabel(timestamp: number): string {
@@ -88,6 +75,12 @@ function getQuickReplies(lastMessage: string): string[] {
   return replies.slice(0, 3);
 }
 
+const starters = [
+  { label: '听我说说', draft: '今天我想先说说心里话，你能先听我说完吗？' },
+  { label: '轻松聊聊', draft: '我想放松一下，你来挑个有趣的轻松话题吧。' },
+  { label: '一起想办法', draft: '我有件事拿不定主意，想和你一起理一理。' },
+];
+
 // 常用表情
 const EMOJI_LIST = [
   '😊', '😂', '🥰', '😍', '🤗', '😘', '💕', '🥺',
@@ -99,8 +92,12 @@ const EMOJI_LIST = [
 
 export default function ChatPage() {
   const [inputText, setInputText] = useState('');
-  const [isRecording, setIsRecording] = useState(false);
-  const [isTyping, setIsTyping] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<'call' | 'dictate' | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const lastCareKey = useRef<string>();
+  const [hideFigure, setHideFigure] = useState(false);
+  const [live, setLive] = useState(false);
   const [newFact, setNewFact] = useState<RevealedFact | null>(null);
   const [showPanel, setShowPanel] = useState(false);
   const [newAchievement, setNewAchievement] = useState<{ name: string; icon: string; reward: number } | null>(null);
@@ -114,31 +111,35 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const { getStickerForText, isLoading: isStickerLoading } = useSticker();
+  const { getStickerForText } = useSticker();
+  const { currentSession, outgoing, sendError, isTyping, setTurn, sendTurn } = useChatTurn();
 
   const {
-    currentCompanion,
-    currentSession,
-    sessions,
-    addMessage,
-    addSession,
-    setCurrentSession,
-    addAffectionPoints,
-    addRevealedFact,
-    addSessionSummary,
-    addEmotionalMemory,
-    updateRelationshipDimensions,
-    updateEmotionalState: updateEmotionalStateStore,
-    addEmotionalHistoryEntry,
-    unlockAchievement,
-    unlockCharacterCardAchievement,
-    deleteMessage,
-    updateWorldState,
-    completeDailyTask,
-    resetDailyTasks,
-    updateCharacterCard,
-    modelConfig,
+    user, currentCompanion, updateMessage, deleteMessage, updateWorldState,
+    updateEmotionalState: updateEmotionalStateStore, resetDailyTasks,
   } = useAppStore();
+
+  const { speaking, toggle, stop, play, error: voiceError } = useReadAloud(currentCompanion?.id);
+  const canRead = user?.preferences.ttsEnabled !== false;
+
+  useEffect(() => {
+    const onVisibility = () => { if (document.hidden) stop(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', stop);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', stop);
+    };
+  }, [stop]);
+
+  useEffect(() => {
+    const text = location.state?.careDraft;
+    if (typeof text !== 'string' || lastCareKey.current === location.key) return;
+    lastCareKey.current = location.key;
+    setInputText(draft => draft ? draft + '\n' + text : text);
+    navigate('/chat', { replace: true, state: null });
+    inputRef.current?.focus();
+  }, [location, navigate]);
 
   // Auto-scroll to bottom
   const scrollToBottom = useCallback(() => {
@@ -149,7 +150,7 @@ export default function ChatPage() {
     if (!showScrollBtn) {
       scrollToBottom();
     }
-  }, [currentSession?.messages, showScrollBtn, scrollToBottom]);
+  }, [currentSession?.messages, outgoing, sendError, showScrollBtn, scrollToBottom]);
 
   // Detect scroll position for scroll-to-bottom button
   useEffect(() => {
@@ -175,50 +176,12 @@ export default function ChatPage() {
     }
   }, [contextMenu]);
 
-  // Initialize session if needed
-  useEffect(() => {
-    if (!currentCompanion) return;
-
-    const sessionBelongsToCompanion = currentSession?.companionId === currentCompanion.id;
-
-    if (!sessionBelongsToCompanion) {
-      const existingSession = sessions.find(
-        (s: any) => s.companionId === currentCompanion.id
-      );
-
-      if (existingSession) {
-        setCurrentSession(existingSession);
-      } else {
-        const openingMessage = getOpeningMessage(currentCompanion.openingStrategy);
-        const greetingContent = openingMessage || currentCompanion.greeting;
-
-        const newSession: any = {
-          id: `session-${Date.now()}`,
-          companionId: currentCompanion.id,
-          messages: [
-            {
-              id: `msg-${Date.now()}`,
-              content: greetingContent,
-              role: 'assistant',
-              timestamp: Date.now(),
-              emotion: openingMessage ? 'neutral' : 'loving',
-            },
-          ],
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        };
-        addSession(newSession);
-        setCurrentSession(newSession);
-      }
-    }
-  }, [currentCompanion, currentSession, sessions, addSession, setCurrentSession]);
-
   // Auto-resize textarea
   useEffect(() => {
     const textarea = inputRef.current;
     if (textarea) {
-      textarea.style.height = 'auto';
-      textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+      textarea.style.height = '48px';
+      if (inputText) textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
     }
   }, [inputText]);
 
@@ -248,7 +211,7 @@ export default function ChatPage() {
     // Stress decay
     const { stressLevel, lastStressDecay } = calculateStressDecay(
       currentCompanion.emotionalDepth.state.stressLevel,
-      currentCompanion.emotionalDepth.state.lastStressDecay || currentCompanion.emotionalDepth.state.lastStressDecay,
+      currentCompanion.emotionalDepth.state.lastStressDecay,
       Date.now()
     );
     if (stressLevel !== currentCompanion.emotionalDepth.state.stressLevel) {
@@ -259,303 +222,51 @@ export default function ChatPage() {
     }
 
     // 每日任务重置（凌晨 3:00 后）
-    if (shouldResetDailyTasks(currentCompanion.affection.lastDailyReset)) {
-      resetDailyTasks(currentCompanion.id);
-    }
+    resetDailyTasks(currentCompanion.id);
   }, [currentCompanion?.id, currentCompanion?.worldState?.cityName]);
 
-  const handleSend = async (text?: string) => {
-    const sendText = text || inputText;
-    if (!sendText.trim() || !currentCompanion || !currentSession) return;
-
-    const userMessage: Message = {
-      id: `msg-${Date.now()}`,
-      content: sendText,
-      role: 'user',
-      timestamp: Date.now(),
-      imageUrl: pendingImage || undefined,
-    };
-
-    addMessage(currentSession.id, userMessage);
-    const imageToSend = pendingImage;
-    setInputText('');
-    setPendingImage(null);
-    setQuickReplies([]);
-    setIsTyping(true);
-
-    if (!hasUsableModelConfig(modelConfig)) {
-      addMessage(currentSession.id, {
-        id: `msg-${Date.now() + 1}`,
-        content: '请先在设置里的大模型配置中填写 Base URL、API Key 和模型名。',
-        role: 'assistant',
-        timestamp: Date.now(),
-      });
-      setIsTyping(false);
-      return;
+  const handleSend = async (text?: string, retry?: Message, voice = false): Promise<string | undefined> => {
+    const result = await sendTurn({
+      text: text ?? (voice ? '' : inputText),
+      retry,
+      voice,
+      imageUrl: pendingImage,
+      onStart: () => {
+        if (!retry && !voice) {
+          setInputText('');
+          setPendingImage(null);
+        }
+        setQuickReplies([]);
+      },
+    });
+    if (!result) return;
+    const { assistantMessage, task, fact, achievement } = result;
+    setQuickReplies(getQuickReplies(assistantMessage.content));
+    if (!voice && retry?.inputMode !== 'voice' && currentSession) {
+      if (canRead && user?.preferences.readChatReplies && !document.hidden && !document.querySelector('dialog[open]')) {
+        play(assistantMessage.content);
+      }
+      void getStickerForText(assistantMessage.content).then(stickerUrl => {
+        if (stickerUrl) updateMessage(currentSession.id, assistantMessage.id, { stickerUrl });
+      }).catch(() => console.warn('表情包未能保存。'));
     }
-
-    const collapsedCity = currentCompanion.worldState.locationCollapsed
-      ? null
-      : collapseCityFromText(sendText);
-    if (collapsedCity) {
-      updateWorldState(currentCompanion.id, {
-        cityName: collapsedCity,
-        locationCollapsed: true,
-        location: 'traveling',
-      });
-      fetchWttrWeather(collapsedCity).then((weatherResult) => {
-        if (!weatherResult) return;
-        updateWorldState(currentCompanion.id, {
-          weather: weatherResult.weather,
-        });
-      });
+    if (fact) {
+      setNewFact(fact);
+      setTimeout(() => setNewFact(null), 3000);
     }
-
-    try {
-      const latestCompanion = useAppStore.getState().currentCompanion || currentCompanion;
-      const systemPrompt = buildStructuredTurnPrompt(latestCompanion);
-
-      // 过滤掉 greeting，保留后续对话
-      const historyMessages = currentSession.messages
-        .filter((msg: Message) => msg.role !== 'assistant' || msg.id !== currentSession.messages[0]?.id);
-
-      const recentMessages = historyMessages.slice(-9);
-
-      const messages: MimoMessage[] = [];
-
-      // 如果历史超过 10 条，注入会话摘要作为上下文
-      if (historyMessages.length > 9 && currentCompanion.memory.sessionSummaries.length > 0) {
-        const latestSummary = currentCompanion.memory.sessionSummaries[currentCompanion.memory.sessionSummaries.length - 1];
-        const summaryParts = [latestSummary.summary];
-        if (latestSummary.keyEvents.length > 0) {
-          summaryParts.push(`关键事件: ${latestSummary.keyEvents.join('、')}`);
-        }
-        if (latestSummary.emotionTrend) {
-          summaryParts.push(`情绪趋势: ${latestSummary.emotionTrend}`);
-        }
-        messages.push({
-          role: 'system' as const,
-          content: `【之前对话摘要】${summaryParts.join('；')}`,
-        });
-      }
-
-      recentMessages.forEach((msg: Message) => {
-        messages.push({
-          role: msg.role,
-          content: msg.content,
-        });
-      });
-
-      messages.push({
-        role: 'user',
-        content: sendText,
-        ...(imageToSend && { image: imageToSend }),
-      });
-
-      let turnResult;
-      try {
-        const rawTurnResult = await mimoClient.chat(
-          messages,
-          systemPrompt,
-          modelConfig.model,
-          modelConfig
-        );
-        turnResult = validateStructuredTurnResult(parseTurnJson(rawTurnResult));
-      } catch (turnError) {
-        console.error('Structured turn failed:', turnError);
-        turnResult = createFallbackTurnResult(sendText);
-      }
-
-      const responseText = turnResult.visibleText;
-
-      const stickerUrl = await getStickerForText(responseText);
-
-      const assistantMessage: Message = {
-        id: `msg-${Date.now() + 1}`,
-        content: responseText,
-        role: 'assistant',
-        timestamp: Date.now(),
-        stickerUrl: stickerUrl || undefined,
-      };
-
-      addMessage(currentSession.id, assistantMessage);
-
-      // Generate quick replies
-      setQuickReplies(getQuickReplies(responseText));
-
-      // Phase 1 post-processing
-      const affectionChange = calculateAffectionChange(
-        sendText,
-        responseText,
-        currentCompanion.affection.level
-      );
-      addAffectionPoints(currentCompanion.id, affectionChange);
-
-      const allMessages = [...currentSession.messages, userMessage, assistantMessage];
-      const newFacts = turnResult.memoryUpdate.revealedFactsAdd.map((fact) => ({
-        id: `fact-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-        category: fact.category,
-        content: fact.content,
-        timestamp: Date.now(),
-      }));
-      if (newFacts.length > 0) {
-        newFacts.forEach((fact) => {
-          addRevealedFact(currentCompanion.id, fact);
-        });
-        setNewFact(newFacts[0]);
-        setTimeout(() => setNewFact(null), 3000);
-      }
-
-      if (allMessages.length > 0 && allMessages.length % 10 === 0) {
-        const summary = await generateSessionSummary(allMessages, modelConfig);
-        if (summary) {
-          addSessionSummary(currentCompanion.id, summary);
-        }
-      }
-
-      // Phase 2 post-processing
-      const relationshipDelta = Object.fromEntries(
-        Object.entries(turnResult.stateDelta)
-          .map(([key, delta]) => [
-            key,
-            calculateEffectiveDelta(currentCompanion, key as any, delta),
-          ])
-          .filter(([, value]) => value !== 0)
-      ) as any;
-      if (Object.keys(relationshipDelta).length > 0) {
-        updateRelationshipDimensions(currentCompanion.id, relationshipDelta);
-      }
-
-      const emotion = turnResult.currentEmotion as any;
-      const intensity = Math.max(
-        1,
-        Math.min(5, Math.abs(enumDeltaToNumber(turnResult.stressDelta)) >= 10 ? 5 : 3)
-      );
-      const stressSource = detectStressSource(sendText, currentCompanion.worldState);
-      const newEmotionalState = updateEmotionalState(
-        currentCompanion.emotionalDepth.state,
-        emotion,
-        intensity,
-        stressSource
-      );
-      updateEmotionalStateStore(currentCompanion.id, newEmotionalState);
-      addEmotionalHistoryEntry(currentCompanion.id, {
-        emotion,
-        intensity,
-        trigger: turnResult.shortTermUpdate.emotionTrigger || sendText.slice(0, 50),
-        timestamp: Date.now(),
-      });
-
-      // 记录情绪记忆
-      turnResult.memoryUpdate.emotionalMemoriesAdd.forEach((memory) => {
-        addEmotionalMemory(currentCompanion.id, {
-          id: `emo-${Date.now()}`,
-          content: memory.content,
-          emotion: memory.emotion,
-          intensity: memory.intensity,
-          timestamp: Date.now(),
-        });
-      });
-
-      if (turnResult.memoryUpdate.emotionalMemoriesAdd.length === 0 && emotion !== 'neutral') {
-        addEmotionalMemory(currentCompanion.id, {
-          id: `emo-${Date.now()}`,
-          content: turnResult.shortTermUpdate.emotionTrigger || sendText.slice(0, 50),
-          emotion,
-          intensity,
-          timestamp: Date.now(),
-        });
-      }
-
-      const cardUpdate = turnResult.characterCardUpdate;
-      const hasCardUpdate =
-        Object.keys(cardUpdate.identity).length > 0 ||
-        (cardUpdate.preferences.likes?.length || 0) > 0 ||
-        (cardUpdate.preferences.dislikes?.length || 0) > 0 ||
-        cardUpdate.innerWorld.length > 0 ||
-        cardUpdate.habits.length > 0;
-      if (hasCardUpdate) {
-        const nextLikes = Array.from(new Set([
-          ...currentCompanion.characterCard.preferences.likes,
-          ...(cardUpdate.preferences.likes || []),
-        ])).slice(-20);
-        const nextDislikes = Array.from(new Set([
-          ...currentCompanion.characterCard.preferences.dislikes,
-          ...(cardUpdate.preferences.dislikes || []),
-        ])).slice(-20);
-        const nextInnerWorld = Array.from(new Set([
-          ...currentCompanion.characterCard.innerWorld,
-          ...cardUpdate.innerWorld,
-        ])).slice(-20);
-        const nextHabits = Array.from(new Set([
-          ...currentCompanion.characterCard.habits,
-          ...cardUpdate.habits,
-        ])).slice(-20);
-        const nextIdentity = {
-          ...currentCompanion.characterCard.identity,
-          ...cardUpdate.identity,
-        };
-
-        updateCharacterCard(currentCompanion.id, {
-          identity: nextIdentity,
-          preferences: {
-            likes: nextLikes,
-            dislikes: nextDislikes,
-          },
-          innerWorld: nextInnerWorld,
-          habits: nextHabits,
-          collectionProgress: {
-            identity: Object.keys(nextIdentity).length,
-            preferences: nextLikes.length + nextDislikes.length,
-            innerWorld: nextInnerWorld.length,
-            habits: nextHabits.length,
-          },
-        });
-      }
-
-      const userMessageCount = allMessages.filter((m) => m.role === 'user').length;
-
-      // 自动完成每日任务
-      const completedTaskIds = detectTaskCompletion(sendText, userMessageCount);
-      completedTaskIds.forEach((taskId) => {
-        const task = currentCompanion.affection.dailyTasks.find((t) => t.id === taskId);
-        if (task && !task.completed) {
-          completeDailyTask(currentCompanion.id, taskId);
-          addAffectionPoints(currentCompanion.id, task.reward);
-          setNewTask({ name: task.name, reward: task.reward });
-          setTimeout(() => setNewTask(null), 3000);
-        }
-      });
-
-      const newAchievementIds = checkAchievements(currentCompanion, userMessageCount);
-      newAchievementIds.forEach((id) => unlockAchievement(currentCompanion.id, id));
-
-      const newCardAchievementCategories = checkCharacterCardAchievements(currentCompanion);
-      newCardAchievementCategories.forEach((category) => unlockCharacterCardAchievement(currentCompanion.id, category));
-
-      if (newAchievementIds.length > 0) {
-        const achievement = currentCompanion.achievements.achievements.find((a) => a.id === newAchievementIds[0]);
-        if (achievement) {
-          setNewAchievement({ name: achievement.name, icon: achievement.icon, reward: achievement.reward });
-          setTimeout(() => setNewAchievement(null), 3000);
-        }
-      }
-    } catch (error) {
-      console.error('Chat error:', error);
-      const errorMessage: Message = {
-        id: `msg-${Date.now() + 1}`,
-        content: '抱歉，我暂时无法回复，请稍后再试。',
-        role: 'assistant',
-        timestamp: Date.now(),
-      };
-      addMessage(currentSession.id, errorMessage);
-    } finally {
-      setIsTyping(false);
+    if (achievement) {
+      setNewAchievement(achievement);
+      setTimeout(() => setNewAchievement(null), 3000);
     }
+    if (task) {
+      setNewTask(task);
+      setTimeout(() => setNewTask(null), 3000);
+    }
+    return assistantMessage.content;
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
@@ -618,8 +329,9 @@ export default function ChatPage() {
     e.target.value = '';
   };
 
-  const toggleRecording = () => {
-    setIsRecording(!isRecording);
+  const openVoice = (mode: 'call' | 'dictate') => {
+    stop();
+    setVoiceMode(mode);
   };
 
   if (!currentCompanion) {
@@ -644,37 +356,61 @@ export default function ChatPage() {
     );
   }
 
+  const figure = getFigure(currentCompanion.figure);
+  const showFigure = !!figure && !hideFigure && !showPanel;
+  const emotion = currentCompanion.emotionalDepth.state.currentEmotion;
+  const history = currentSession?.messages ?? [];
+  const visibleMessages = outgoing && !history.some(item => item.id === outgoing.id) ? [...history, outgoing] : history;
+  const toggleVoice = () => toggle([...history].reverse().find(item => item.role === 'assistant')?.content ?? '');
+
   return (
-    <div className="h-full flex">
+    <div className="h-full relative flex">
+      {voiceMode && <VoicePanel mode={voiceMode} companion={currentCompanion}
+        onSend={text => handleSend(text, undefined, true)} onClose={() => setVoiceMode(null)}
+        onDictation={text => {
+          setInputText(draft => draft + text);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }} />}
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col">
+      <div className={`min-w-0 flex-1 flex flex-col ${showFigure ? 'xl:mr-[330px]' : ''}`}>
         {/* Chat Header */}
         <motion.div
           initial={{ y: -20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          className="p-4 bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl border-b border-white/20 dark:border-gray-700/50 transition-colors"
+          className="py-3 pl-16 pr-2 md:px-4 bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl border-b border-white/20 dark:border-gray-700/50 transition-colors"
         >
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-full bg-gradient-to-br from-orange-200 to-amber-200 dark:from-orange-800 dark:to-amber-800 flex items-center justify-center text-2xl overflow-hidden">
-                {currentCompanion.avatar.startsWith('data:') ? (
-                  <img src={currentCompanion.avatar} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  currentCompanion.avatar
-                )}
-              </div>
-              <div>
-                <h2 className="font-semibold text-gray-800 dark:text-gray-100">
+            <div className="flex min-w-0 items-center gap-2 md:gap-4">
+              <Link to="/settings#companion-settings" title="更换形象" className="shrink-0 w-10 h-10 md:w-12 md:h-12 rounded-full bg-gradient-to-br from-orange-200 to-amber-200 dark:from-orange-800 dark:to-amber-800 flex items-center justify-center text-2xl overflow-hidden">
+                <CompanionAvatar companion={currentCompanion} />
+              </Link>
+              <div className="min-w-0">
+                <h2 className="font-semibold truncate text-gray-800 dark:text-gray-100">
                   {currentCompanion.name}
                 </h2>
-                <AffectionDisplay affection={currentCompanion.affection} />
+                <div className="hidden min-[445px]:block"><AffectionDisplay affection={currentCompanion.affection} /></div>
+                <span className="block min-[445px]:hidden text-xs text-gray-500 dark:text-gray-300 truncate">好感 {currentCompanion.affection.points}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
-                <Volume2 className="w-5 h-5 text-gray-500 dark:text-gray-400" />
+            <div className="flex items-center md:gap-2 shrink-0 text-gray-600 dark:text-gray-300">
+              <button title="语音通话" aria-label="语音通话" onClick={() => openVoice('call')}
+                disabled={isTyping || !currentSession || !!sendError}
+                className="flex items-center gap-1.5 p-2 rounded-xl text-orange-800 bg-orange-100 hover:bg-orange-200 dark:text-orange-200 dark:bg-orange-900/50 disabled:opacity-50">
+                <Phone size={19} /><span className="hidden lg:inline text-sm">语音通话</span>
               </button>
+              {figure ? (
+                <button title={showFigure ? '收起 3D 伙伴' : '显示 3D 伙伴'} aria-expanded={showFigure}
+                  onClick={() => { setHideFigure(showFigure); setShowPanel(false); }}
+                  className={`p-2 rounded-lg ${showFigure ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300' : ''}`}>
+                  <Box size={20} />
+                </button>
+              ) : (
+                <Link to="/settings#companion-settings" title="选择 3D 形象" className="p-2 flex items-center gap-1 text-sm"><Box size={20} /><span className="hidden sm:inline">选择形象</span></Link>
+              )}
+              {canRead && <button title={speaking ? '停止朗读' : '朗读最新回复'} onClick={toggleVoice} className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
+                {speaking ? <Square className="w-5 h-5 text-orange-600" /> : <Volume2 className="w-5 h-5" />}
+              </button>}
               <button
                 onClick={() => setShowPanel(!showPanel)}
                 className={`p-2 rounded-lg transition-colors ${
@@ -688,11 +424,36 @@ export default function ChatPage() {
           </div>
         </motion.div>
 
+        {voiceError && <p role="status" className="p-2 text-center text-sm bg-amber-50 text-amber-900">{voiceError}</p>}
+
+        {showFigure && (
+          <aside className="flex items-center justify-center gap-3 px-2 py-1 border-white/50 bg-white/40 dark:bg-slate-900/40 xl:border-l xl:absolute xl:inset-y-0 xl:right-0 xl:w-[330px] xl:flex-col xl:gap-6">
+            <FigureStage figure={figure.id} emotion={emotion} thinking={isTyping} speaking={speaking}
+              onAvailability={setLive}
+              className="h-[clamp(80px,21dvh,190px)] w-[45%] max-w-[195px] xl:max-w-none xl:w-full xl:h-[min(50dvh,410px)]" />
+            <div className="flex flex-col gap-2 items-center text-sm">
+              <p role="status" className="flex items-center gap-2 font-medium text-gray-800 dark:text-gray-100">
+                <span className="w-2 h-2 bg-emerald-500 rounded-full" />
+                {speaking ? '正在朗读' : isTyping ? '正在思考' : `心情 · ${moods[emotion] ?? '平静'}`}
+              </p>
+              <p className="text-xs text-gray-600 dark:text-gray-400">{live ? '轻点挥手 · 拖动旋转' : '静态形象'}</p>
+              <div className="flex gap-1 text-orange-800 dark:text-orange-300">
+                <Link to="/room" className="flex items-center gap-1 p-1.5 rounded-xl bg-orange-100 dark:bg-orange-900/50">
+                  <Home size={16} />小屋
+                </Link>
+                <Link to="/settings#companion-settings" className="flex items-center gap-1 p-1.5 rounded-xl hover:bg-orange-100 dark:hover:bg-gray-700">
+                  <Shirt size={16} />更换形象
+                </Link>
+              </div>
+            </div>
+          </aside>
+        )}
+
         {/* Messages Area */}
-        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-6 space-y-4 relative">
+        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-3 md:p-6 space-y-4 relative">
           <AnimatePresence>
-            {currentSession?.messages.map((message: Message, index: number) => {
-              const prevMessage = index > 0 ? currentSession.messages[index - 1] : undefined;
+            {visibleMessages.map((message: Message, index: number) => {
+              const prevMessage = index > 0 ? visibleMessages[index - 1] : undefined;
               const showDate = shouldShowDateSeparator(message, prevMessage);
 
               return (
@@ -721,15 +482,11 @@ export default function ChatPage() {
                     {message.role === 'assistant' ? (
                       <div className="flex items-start gap-2 max-w-[86%]">
                         <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-200 to-amber-200 dark:from-orange-800 dark:to-amber-800 flex items-center justify-center text-lg shrink-0 overflow-hidden">
-                          {currentCompanion.avatar.startsWith('data:') ? (
-                            <img src={currentCompanion.avatar} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            currentCompanion.avatar
-                          )}
+                          <CompanionAvatar companion={currentCompanion} />
                         </div>
                         <div className="message-stack min-w-0">
                           <div className="flex items-center gap-2 mb-1 px-1">
-                            <span className="text-sm font-medium text-gray-600 dark:text-gray-300">
+                            <span className="truncate text-sm font-medium text-gray-600 dark:text-gray-300">
                               {currentCompanion.name}
                             </span>
                             <span className="text-xs text-gray-400 dark:text-gray-500">
@@ -757,10 +514,7 @@ export default function ChatPage() {
 
                             {message.audioUrl && (
                               <div className="mt-2">
-                                <button className="flex items-center gap-2 text-sm text-orange-500 hover:text-orange-600">
-                                  <Play className="w-4 h-4" />
-                                  播放语音
-                                </button>
+                                <audio controls preload="none" aria-label="播放语音" className="w-full" src={message.audioUrl} />
                               </div>
                             )}
                           </div>
@@ -782,7 +536,7 @@ export default function ChatPage() {
                       <div className="message-stack flex w-fit max-w-[86%] flex-col items-end gap-1">
                         <div
                           className="message-bubble user cursor-pointer select-text"
-                          onContextMenu={(e) => handleContextMenu(e, message)}
+                          onContextMenu={message === outgoing ? undefined : (e) => handleContextMenu(e, message)}
                         >
                           <p className="whitespace-pre-wrap">{message.content}</p>
 
@@ -820,11 +574,7 @@ export default function ChatPage() {
             >
               <div className="flex items-start gap-2 max-w-[86%]">
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-200 to-amber-200 dark:from-orange-800 dark:to-amber-800 flex items-center justify-center text-lg shrink-0 overflow-hidden">
-                  {currentCompanion.avatar.startsWith('data:') ? (
-                    <img src={currentCompanion.avatar} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    currentCompanion.avatar
-                  )}
+                  <CompanionAvatar companion={currentCompanion} />
                 </div>
                 <div className="message-stack min-w-0">
                   <div className="mb-1 px-1">
@@ -839,12 +589,6 @@ export default function ChatPage() {
                         <span></span>
                         <span></span>
                       </div>
-                      {isStickerLoading && (
-                        <div className="flex items-center gap-1 text-xs text-gray-400">
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>找表情包中...</span>
-                        </div>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -852,8 +596,28 @@ export default function ChatPage() {
             </motion.div>
           )}
 
+          {sendError && (
+            <div role="alert" className="text-sm text-center text-red-800 bg-red-50 rounded-xl px-3 py-2">
+              {sendError}
+              {outgoing && <button className="underline p-1" onClick={() => handleSend(undefined, outgoing)}>重试</button>}
+              <Link to="/settings" className="underline p-1">检查设置</Link>
+              <button className="underline p-1" onClick={() => setTurn()}>关闭</button>
+            </div>
+          )}
           <div ref={messagesEndRef} />
         </div>
+
+        {history.length === 1 && history[0].role === 'assistant' && !outgoing && !inputText && (
+          <div role="group" aria-label="选择开场白，填入输入框" className="flex gap-2 px-3 pb-3 sm:px-6 overflow-x-auto shrink-0">
+            {starters.map(item => (
+              <button key={item.label} title={item.draft}
+                onClick={() => { setInputText(item.draft); inputRef.current?.focus(); }}
+                className="whitespace-nowrap rounded-full border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-900 hover:bg-orange-100 dark:bg-gray-800 dark:border-gray-600 dark:text-orange-200 sm:text-sm">
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Quick Replies */}
         <AnimatePresence>
@@ -862,13 +626,13 @@ export default function ChatPage() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10 }}
-              className="px-6 pb-2 flex gap-2 flex-wrap"
+              className="px-3 sm:px-6 pb-2 flex gap-2 overflow-x-auto shrink-0"
             >
               {quickReplies.map((reply, i) => (
                 <button
                   key={i}
                   onClick={() => handleSend(reply)}
-                  className="px-4 py-2 rounded-full text-sm bg-orange-50 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-700 hover:bg-orange-100 dark:hover:bg-orange-900/40 transition-colors"
+                  className="whitespace-nowrap px-3 py-2 rounded-full text-xs sm:text-sm bg-orange-50 dark:bg-orange-900/20 text-orange-800 dark:text-orange-300 border border-orange-200 dark:border-orange-700 hover:bg-orange-100 dark:hover:bg-orange-900/40 transition-colors"
                 >
                   {reply}
                 </button>
@@ -881,17 +645,17 @@ export default function ChatPage() {
         <motion.div
           initial={{ y: 20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          className="p-4 bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl border-t border-white/20 dark:border-gray-700/50 transition-colors"
+          className="p-2 sm:p-4 bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl border-t border-white/20 dark:border-gray-700/50 transition-colors"
         >
-          <div className="flex items-end gap-4 max-w-4xl mx-auto">
-            <div className="flex-1 relative">
+          <div className="flex items-end gap-1 sm:gap-4 max-w-4xl mx-auto">
+            <div className="flex-1 min-w-0 relative">
               <div className="flex items-end rounded-2xl border-2 border-orange-200 bg-white transition-colors focus-within:border-orange-400 dark:border-gray-600 dark:bg-gray-700 dark:focus-within:border-orange-500">
                 <textarea
                   ref={inputRef}
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  onKeyPress={handleKeyPress}
-                  placeholder="输入你想说的话..."
+                  onKeyDown={handleKeyPress}
+                  placeholder="想说点什么？"
                   className="min-w-0 flex-1 resize-none bg-transparent px-4 py-3 text-gray-900 outline-none placeholder-gray-400 dark:text-gray-100 dark:placeholder-gray-500"
                   rows={1}
                   style={{ minHeight: '48px', maxHeight: '120px' }}
@@ -945,26 +709,19 @@ export default function ChatPage() {
 
             <div className="flex items-center gap-2">
               <button
-                onClick={toggleRecording}
-                className={`p-3 rounded-xl transition-all duration-200 ${
-                  isRecording
-                    ? 'bg-red-500 text-white animate-pulse'
-                    : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                }`}
-                title={isRecording ? '停止录音' : '语音输入'}
+                onClick={() => openVoice('dictate')}
+                className="p-3 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                title="语音输入" aria-label="语音输入"
               >
-                {isRecording ? (
-                  <MicOff className="w-5 h-5" />
-                ) : (
-                  <Mic className="w-5 h-5" />
-                )}
+                <Mic className="w-5 h-5" />
               </button>
 
               <button
                 onClick={() => handleSend()}
-                disabled={!inputText.trim()}
+                aria-label="发送"
+                disabled={isTyping || !inputText.trim()}
                 className={`p-3 rounded-xl transition-all duration-200 ${
-                  inputText.trim()
+                  !isTyping && inputText.trim()
                     ? 'bg-gradient-to-r from-orange-500 to-amber-600 text-white hover:shadow-lg'
                     : 'bg-gray-200 dark:bg-gray-700 text-gray-400 dark:text-gray-500 cursor-not-allowed'
                 }`}
@@ -974,7 +731,7 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <div className="mt-2 text-center">
+          <div className="hidden sm:block mt-2 text-center">
             <p className="text-xs text-gray-400">
               按 Enter 发送，Shift + Enter 换行
             </p>
@@ -1081,7 +838,7 @@ export default function ChatPage() {
         {showPanel && currentCompanion && (
           <RelationshipPanel
             companion={currentCompanion}
-            userMessageCount={currentSession?.messages.filter((m) => m.role === 'user').length || 0}
+            userMessageCount={getDailyMessageCount(currentSession?.messages ?? [])}
             onClose={() => setShowPanel(false)}
           />
         )}

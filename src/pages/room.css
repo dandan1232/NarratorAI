@@ -1,0 +1,116 @@
+.room {
+  position: relative;
+  isolation: isolate;
+  height: 100dvh;
+  overflow: hidden;
+  background: #ffdaa9;
+  color: #542e21;
+  font-size: 14px;
+  --accent: #aa411d;
+  --edge: clamp(12px, 3.2vmin, 32px);
+}
+.room[data-scene=rain] { background: #c5b1a1; --accent: #3d6472; }
+.room[data-scene=night] { background: #75564b; --accent: #514067; }
+.room-stage {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-position: 50% 76%;
+  background-size: cover;
+}
+.room-portrait {
+  display: grid;
+  place-items: center;
+  width: min(30dvh, 54vw);
+  aspect-ratio: 1;
+  position: absolute;
+  top: 55%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: min(18dvh, 34vw);
+  border: 6px solid #fff6de;
+  border-radius: 100%;
+  background: #ffddb4;
+  box-shadow: 0 14px 0 -3px #85472549;
+  overflow: hidden;
+}
+.room-panel {
+  display: flex;
+  align-items: center;
+  border-radius: 28px;
+  background: #fffbf2f5;
+  border: 1px solid #fffdf5;
+  box-shadow: 0 3px 0 #64310f1a, 0 8px 24px #71311821;
+  backdrop-filter: blur(12px);
+  font-weight: 600;
+}
+.room-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: var(--edge);
+}
+.room-header .room-back { justify-self: start; min-width: 0; max-width: 100%; padding: 14px 19px; gap: 9px; }
+.room-back svg { flex-shrink: 0; }
+.room-tools { justify-self: end; }
+.room-tools, .room-scenes { padding: 5px; gap: 2px; }
+.room-tools > :is(button, a), .room-scenes button, .room-primary, .room-phone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 99px;
+  height: 40px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+.room :is(button, a):focus-visible { outline: 3px solid #136778; outline-offset: 2px; }
+.room .room-tools button[aria-pressed=true], .room-phone { color: #813608; background: #ffe2a6; }
+.room .room-scenes button[aria-pressed=true], .room-primary { background: var(--accent); color: white; }
+.room :is(button, a):hover:not(:disabled) { filter: brightness(.92); }
+.room-bottom {
+  position: absolute;
+  bottom: max(var(--edge), env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+}
+.room-picker { gap: 24px; padding: 15px 19px; }
+.room-picker [role=group] button { border-radius: 50%; overflow: hidden; width: 44px; }
+.room-picker [role=group] button[aria-pressed=true] { box-shadow: 0 0 0 3px #fffaf0, 0 0 0 5px var(--accent); }
+.room-picker .room-primary { height: 46px; padding: 0 20px; font-size: 15px; }
+.room-chat { width: min(580px, calc(100vw - 24px)); padding: 11px; display: block; font-weight: 400; }
+.room-message { padding: 2px 12px 0; margin-bottom: 10px; line-height: 1.6; max-height: clamp(44px, 10dvh, 100px); overflow: auto; overflow-wrap: anywhere; white-space: pre-line; }
+.room-message :is(button, a) { margin-left: 10px; color: #983509; text-decoration: underline; font-weight: 600; }
+.room-chat form { border-radius: 99px; background: white; border: 1px solid #f3ddce; padding: 4px; }
+.room-chat form button { width: 40px; padding: 0; }
+.room-chat button:disabled { opacity: .5; }
+@media (max-width: 940px) {
+  .room-tools span:not(:only-child) { display: none; }
+  .room-tools > :is(button, a) { padding: 0 11px; }
+}
+@media (max-width: 730px) {
+  .room-header { grid-template-columns: 1fr auto; gap: 10px; }
+  .room-scenes { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
+  .room-header .room-back { padding: 12px 13px; }
+  .room-tools, .room-scenes { padding: 3px; }
+  .room-picker { gap: 17px; padding: 12px; }
+  .room-picker [role=group] button { width: 36px; }
+  .room-picker .room-primary { padding: 0 14px; font-size: 14px; height: 42px; }
+}
+@media (max-height: 640px) {
+  .room { --edge: 9px; }
+  .room-message { margin-bottom: 4px; }
+  .room-chat { padding: 6px; }
+  .room-picker { padding-block: 9px; }
+}
+@media (max-height: 510px) {
+  .room-stage { bottom: 0; }
+  .room-scenes { position: absolute; left: 9px; top: 69px; flex-direction: column; }
+  .room-header { grid-template-columns: 1fr auto; }
+  .room-bottom { bottom: 6px; }
+  .room-chat { width: min(480px, calc(100vw - 24px)); }
+  .room-message { max-height: 25px; }
+}

@@ -7,6 +7,7 @@ import {
   WorldState, TimeOfDay, Season, DayOfWeek, Weather, Location, StressSource, ModelConfig
 } from '../types';
 import { hasUsableModelConfig } from './modelConfig';
+import { getFigure } from '../figures/catalog';
 
 // ==================== 人格原型 ====================
 
@@ -29,7 +30,7 @@ export const DEFAULT_DAILY_TASKS = [
   { id: 'morning', name: '早安问候', description: '对 TA 说早安', completed: false, reward: 10 },
   { id: 'night', name: '晚安问候', description: '对 TA 说晚安', completed: false, reward: 10 },
   { id: 'share', name: '分享心情', description: '和 TA 分享今天的心情', completed: false, reward: 15 },
-  { id: 'voice', name: '语音互动', description: '给 TA 发一条语音', completed: false, reward: 10 },
+  { id: 'voice', name: '语音互动', description: '语音通话中完成一轮对话', completed: false, reward: 10 },
   { id: 'deep', name: '深入对话', description: '和 TA 聊天超过 20 轮', completed: false, reward: 20 },
 ];
 
@@ -92,26 +93,21 @@ export function createInitialAffection(): {
 
 // ==================== 每日任务 ====================
 
-// 检测是否需要重置每日任务（凌晨 3:00 后新的一天）
+// 每个任务日从本地时间凌晨 3:00 起算。
+function getDailyTaskStart(now = Date.now()): number {
+  const start = new Date(now);
+  start.setHours(3, 0, 0, 0);
+  if (start.getTime() > now) start.setDate(start.getDate() - 1);
+  return start.getTime();
+}
+
 export function shouldResetDailyTasks(lastReset: number): boolean {
-  const now = new Date();
-  const last = new Date(lastReset);
+  return lastReset < getDailyTaskStart();
+}
 
-  // 获取今天凌晨 3:00 的时间戳
-  const today3AM = new Date(now);
-  today3AM.setHours(3, 0, 0, 0);
-
-  // 如果上次重置在今天 3:00 之前，且现在已过 3:00，需要重置
-  if (last < today3AM && now >= today3AM) {
-    return true;
-  }
-
-  // 跨天的情况：上次重置是昨天或更早
-  if (last.toDateString() !== now.toDateString() && now.getHours() >= 3) {
-    return true;
-  }
-
-  return false;
+export function getDailyMessageCount(messages: Message[]): number {
+  const start = getDailyTaskStart();
+  return messages.filter(m => m.role === 'user' && m.timestamp >= start).length;
 }
 
 // 根据用户消息自动完成每日任务
@@ -138,7 +134,7 @@ export function detectTaskCompletion(
     completed.push('share');
   }
 
-  // 深入对话（超过 20 轮）
+  // 深入对话（当天达到 20 轮）
   if (messageCount >= 20) {
     completed.push('deep');
   }
@@ -513,16 +509,20 @@ export function calculateAffectionChange(
 
 // ==================== 记忆系统相关 ====================
 
-// 生成会话摘要
+// 开场白不计入轮次。每 5 轮只汇总这一组对话。
 export async function generateSessionSummary(
+  sessionId: string,
   messages: Message[],
-  modelConfig?: ModelConfig
+  userMessageCount: number,
+  modelConfig: ModelConfig
 ): Promise<SessionSummary | null> {
-  if (messages.length < 3) return null;
-  if (!modelConfig || !hasUsableModelConfig(modelConfig)) return null;
+  if (userMessageCount < 5 || userMessageCount % 5 !== 0) return null;
+  if (!hasUsableModelConfig(modelConfig)) return null;
 
+  const lastMessage = messages[messages.length - 1];
+  if (lastMessage?.role !== 'assistant') return null;
   const conversationText = messages
-    .slice(-20) // 只取最近 20 条消息
+    .slice(-10)
     .map(m => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`)
     .join('\n');
 
@@ -547,13 +547,16 @@ ${conversationText}
     );
 
     const result = JSON.parse(response);
+    if (typeof result?.summary !== 'string' || !result.summary.trim()) return null;
     return {
-      id: `summary-${Date.now()}`,
-      sessionId: '',
-      summary: result.summary || '对话交流',
-      keyEvents: result.keyEvents || [],
-      emotionTrend: result.emotionTrend || '平和',
-      timestamp: Date.now(),
+      id: `summary-${lastMessage.id}`,
+      sessionId,
+      summary: result.summary.trim(),
+      keyEvents: Array.isArray(result.keyEvents)
+        ? result.keyEvents.filter((event: unknown) => typeof event === 'string')
+        : [],
+      emotionTrend: typeof result.emotionTrend === 'string' ? result.emotionTrend : '',
+      timestamp: lastMessage.timestamp,
     };
   } catch (error) {
     console.error('Failed to generate session summary:', error);
@@ -698,11 +701,20 @@ export function formatRecentContext(messages: Message[]): string {
 
 // ==================== 系统提示词构建 ====================
 
+export function describeCompanion(companion: Companion) {
+  const figure = getFigure(companion.figure);
+  return [
+    `你是${companion.name}，${companion.description}`,
+    companion.personality && `用户设定的性格、说话方式和相处边界：${companion.personality}`,
+    figure && `当前屏幕上的手办造型为「${figure.style}」。仅在被问到形象时参考，不据此推断身份、性格或经历。`,
+  ].filter(Boolean).join('\n');
+}
+
 export function buildSystemPrompt(companion: Companion): string {
   const { characterCard, affection, memory, relationshipSystem, emotionalDepth, worldState } = companion;
 
   // 人格描述
-  const personalityDesc = `你是${companion.name}，${companion.description}
+  const personalityDesc = `${describeCompanion(companion)}
 
 【人格特征】
 - 开放性: ${characterCard.basePersonality.openness}/100

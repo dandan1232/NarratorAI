@@ -8,6 +8,7 @@ import SettingsPage from './pages/SettingsPage';
 import VoicePage from './pages/VoicePage';
 import CompanionsPage from './pages/CompanionsPage';
 import DrivePage from './pages/DrivePage';
+import RoomPage from './pages/RoomPage';
 import Layout from './components/Layout';
 
 function App() {
@@ -17,7 +18,7 @@ function App() {
   // Sync currentView with URL path
   useEffect(() => {
     const path = location.pathname;
-    if (!isInitialized && !path.startsWith('/setup')) {
+    if (path === '/' || (!isInitialized && !path.startsWith('/setup'))) {
       setCurrentView('welcome');
       return;
     }
@@ -27,6 +28,7 @@ function App() {
     else if (path.startsWith('/settings')) setCurrentView('settings');
     else if (path.startsWith('/setup')) setCurrentView('setup');
     else if (path.startsWith('/drive')) setCurrentView('drive');
+    else if (path === '/room') setCurrentView('room');
   }, [location.pathname, isInitialized, setCurrentView]);
 
   // Auto-select companion if none selected but companions exist
@@ -39,9 +41,13 @@ function App() {
     }
   }, [isInitialized, currentCompanion, companions, sessions, setCurrentCompanion, setCurrentSession]);
 
+  if (location.pathname === '/room') {
+    return <RoomPage key={currentCompanion?.id} />;
+  }
+
   // Drive mode is full-screen, outside Layout
   if (location.pathname === '/drive') {
-    return isInitialized ? <DrivePage /> : <Navigate to="/" replace />;
+    return isInitialized ? <DrivePage key={currentCompanion?.id} /> : <Navigate to="/" replace />;
   }
 
   return (
@@ -57,7 +63,7 @@ function App() {
         />
         <Route
           path="/chat"
-          element={isInitialized ? <ChatPage /> : <Navigate to="/" replace />}
+          element={isInitialized ? <ChatPage key={currentCompanion?.id} /> : <Navigate to="/" replace />}
         />
         <Route
           path="/settings"

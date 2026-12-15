@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
   AppState, CompanionState, User, Companion, ChatSession, Message, Memory, Voice,
-  CharacterCard, AffectionSystem, AffectionLevel, RevealedFact, SessionSummary, EmotionalMemory,
+  CharacterCard, AffectionSystem, AffectionLevel, DailyTask, RevealedFact, SessionSummary, EmotionalMemory,
   RelationshipDimensions, RelationshipLevel, EmotionalState, EmotionalHistoryEntry,
   WorldState, ModelConfig
 } from '../types';
@@ -15,6 +15,7 @@ import {
   getRandomOpeningStrategy,
   createInitialAchievementSystem,
   createInitialWorldState,
+  shouldResetDailyTasks,
 } from '../utils/characterAnalyzer';
 
 // 好感度等级计算
@@ -87,7 +88,7 @@ interface AppStore extends AppState, CompanionState {
   updateSession: (id: string, updates: Partial<ChatSession>) => void;
   deleteSession: (id: string) => void;
   setCurrentSession: (session: ChatSession | null) => void;
-  addMessage: (sessionId: string, message: Message) => void;
+  addMessage: (sessionId: string, ...messages: Message[]) => void;
   updateMessage: (sessionId: string, messageId: string, updates: Partial<Message>) => void;
   deleteMessage: (sessionId: string, messageId: string) => void;
 
@@ -116,7 +117,7 @@ interface AppStore extends AppState, CompanionState {
 
   // 好感度相关
   addAffectionPoints: (companionId: string, points: number) => void;
-  completeDailyTask: (companionId: string, taskId: string) => void;
+  completeDailyTask: (companionId: string, taskId: string) => DailyTask | undefined;
   resetDailyTasks: (companionId: string) => void;
 
   // 记忆相关
@@ -170,7 +171,7 @@ const initialState: AppState & {
 
 export const useAppStore = create<AppStore>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       ...initialState,
 
       // User actions
@@ -219,11 +220,15 @@ export const useAppStore = create<AppStore>()(
           currentSession: state.currentSession?.id === id ? null : state.currentSession,
         })),
       setCurrentSession: (session) => set({ currentSession: session }),
-      addMessage: (sessionId, message) =>
+      addMessage: (sessionId, ...messages) =>
         set((state) => {
           const session = state.sessions.find((s: ChatSession) => s.id === sessionId);
-          const updatedMessages = session ? [...session.messages, message] : [message];
-          const updatedRecentContext = updatedMessages.slice(-10);
+          if (!session) return state;
+          const updatedMessages = [...session.messages, ...messages];
+          // 模型只读取近期文字，避免把图片在伙伴记忆中再存一份。
+          const updatedRecentContext = updatedMessages.slice(-10).map(({ id, role, content, timestamp }) => ({
+            id, role, content, timestamp,
+          }));
 
           return {
             sessions: state.sessions.map((s: ChatSession) =>
@@ -235,7 +240,7 @@ export const useAppStore = create<AppStore>()(
               state.currentSession?.id === sessionId
                 ? {
                     ...state.currentSession,
-                    messages: [...state.currentSession.messages, message],
+                    messages: updatedMessages,
                     updatedAt: Date.now(),
                   }
                 : state.currentSession,
@@ -393,59 +398,33 @@ export const useAppStore = create<AppStore>()(
           };
         }),
 
-      completeDailyTask: (companionId, taskId) =>
-        set((state) => {
-          const companion = state.companions.find((c: Companion) => c.id === companionId);
-          if (!companion) return state;
+      completeDailyTask: (companionId, taskId) => {
+        const affection = get().companions.find(c => c.id === companionId)?.affection;
+        if (!affection) return;
+        const task = affection.dailyTasks.find(t => t.id === taskId);
+        if (!task || task.completed) return;
 
-          const task = companion.affection.dailyTasks.find((t) => t.id === taskId);
-          if (!task || task.completed) return state;
+        const completedTask = { ...task, completed: true };
+        get().updateCompanion(companionId, {
+          affection: {
+            ...affection,
+            dailyTasks: affection.dailyTasks.map(t => t.id === taskId ? completedTask : t),
+          },
+        });
+        return completedTask;
+      },
 
-          const updatedTasks = companion.affection.dailyTasks.map((t) =>
-            t.id === taskId ? { ...t, completed: true } : t
-          );
-
-          const updatedAffection: AffectionSystem = {
-            ...companion.affection,
-            dailyTasks: updatedTasks,
-          };
-
-          return {
-            companions: state.companions.map((c: Companion) =>
-              c.id === companionId ? { ...c, affection: updatedAffection } : c
-            ),
-            currentCompanion:
-              state.currentCompanion?.id === companionId
-                ? { ...state.currentCompanion, affection: updatedAffection }
-                : state.currentCompanion,
-          };
-        }),
-
-      resetDailyTasks: (companionId) =>
-        set((state) => {
-          const companion = state.companions.find((c: Companion) => c.id === companionId);
-          if (!companion) return state;
-
-          const updatedTasks = companion.affection.dailyTasks.map((t) => ({
-            ...t,
-            completed: false,
-          }));
-
-          const updatedAffection: AffectionSystem = {
-            ...companion.affection,
-            dailyTasks: updatedTasks,
-          };
-
-          return {
-            companions: state.companions.map((c: Companion) =>
-              c.id === companionId ? { ...c, affection: updatedAffection } : c
-            ),
-            currentCompanion:
-              state.currentCompanion?.id === companionId
-                ? { ...state.currentCompanion, affection: updatedAffection }
-                : state.currentCompanion,
-          };
-        }),
+      resetDailyTasks: (companionId) => {
+        const affection = get().companions.find(c => c.id === companionId)?.affection;
+        if (!affection || !shouldResetDailyTasks(affection.lastDailyReset)) return;
+        get().updateCompanion(companionId, {
+          affection: {
+            ...affection,
+            dailyTasks: affection.dailyTasks.map(t => ({ ...t, completed: false })),
+            lastDailyReset: Date.now(),
+          },
+        });
+      },
 
       // 记忆相关
       addSessionSummary: (companionId, summary) =>
@@ -454,7 +433,9 @@ export const useAppStore = create<AppStore>()(
           if (!companion) return state;
 
           // 保持最近 5 次会话摘要
-          const updatedSummaries = [...companion.memory.sessionSummaries, summary].slice(-5);
+          const updatedSummaries = [...companion.memory.sessionSummaries, summary]
+            .sort((a, b) => a.timestamp - b.timestamp)
+            .slice(-5);
 
           const updatedMemory = {
             ...companion.memory,
