@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { planMemoryEdit, type MemoryTarget } from '../utils/memoryEdit';
 import {
   AppState, CompanionState, User, Companion, ChatSession, Message, Memory, Voice,
   CharacterCard, AffectionSystem, AffectionLevel, DailyTask, RevealedFact, SessionSummary, EmotionalMemory,
@@ -70,6 +71,38 @@ function migrateCompanion(companion: any): Companion {
   };
 }
 
+// 近期上下文只是会话文字的副本。核对归属和原文，避免会话间消息 ID 重复时误删。
+function pruneRecentContext(companion: Companion, sessions: ChatSession[]): Companion {
+  const recentContext = companion.memory.recentContext.filter(cached =>
+    sessions.some(session => session.companionId === companion.id &&
+      session.messages.some(message =>
+        !message.omitFromContext && message.id === cached.id && message.timestamp === cached.timestamp &&
+        message.role === cached.role && message.content === cached.content
+      )
+    )
+  );
+  if (recentContext.length === companion.memory.recentContext.length) return companion;
+  return { ...companion, memory: { ...companion.memory, recentContext } };
+}
+
+function removeChatData(state: CompanionState, sessionId: string, messageId: string | null) {
+  const session = state.sessions.find(s => s.id === sessionId);
+  if (!session) return state;
+  const updated = messageId === null
+    ? null
+    : { ...session, messages: session.messages.filter(m => m.id !== messageId) };
+  const sessions = updated
+    ? state.sessions.map(s => s.id === sessionId ? updated : s)
+    : state.sessions.filter(s => s.id !== sessionId);
+  const sync = (c: Companion) => c.id === session.companionId ? pruneRecentContext(c, sessions) : c;
+  return {
+    sessions,
+    currentSession: state.currentSession?.id === sessionId ? updated : state.currentSession,
+    companions: state.companions.map(sync),
+    currentCompanion: state.currentCompanion && sync(state.currentCompanion),
+  };
+}
+
 interface AppStore extends AppState, CompanionState {
   // User actions
   setUser: (user: User) => void;
@@ -123,6 +156,7 @@ interface AppStore extends AppState, CompanionState {
   // 记忆相关
   addSessionSummary: (companionId: string, summary: SessionSummary) => void;
   addEmotionalMemory: (companionId: string, memory: EmotionalMemory) => void;
+  editMemory: (companionId: string, target: MemoryTarget, replacement: string | null, excluded: ReadonlySet<string>) => boolean;
 
   // Phase 2: 深化体验
   // 关系系统相关
@@ -214,11 +248,7 @@ export const useAppStore = create<AppStore>()(
               ? { ...state.currentSession, ...updates }
               : state.currentSession,
         })),
-      deleteSession: (id) =>
-        set((state) => ({
-          sessions: state.sessions.filter((s: ChatSession) => s.id !== id),
-          currentSession: state.currentSession?.id === id ? null : state.currentSession,
-        })),
+      deleteSession: (id) => set((state) => removeChatData(state, id, null)),
       setCurrentSession: (session) => set({ currentSession: session }),
       addMessage: (sessionId, ...messages) =>
         set((state) => {
@@ -226,7 +256,7 @@ export const useAppStore = create<AppStore>()(
           if (!session) return state;
           const updatedMessages = [...session.messages, ...messages];
           // 模型只读取近期文字，避免把图片在伙伴记忆中再存一份。
-          const updatedRecentContext = updatedMessages.slice(-10).map(({ id, role, content, timestamp }) => ({
+          const updatedRecentContext = updatedMessages.slice(-10).filter(m => !m.omitFromContext).map(({ id, role, content, timestamp }) => ({
             id, role, content, timestamp,
           }));
 
@@ -290,17 +320,7 @@ export const useAppStore = create<AppStore>()(
               : state.currentSession,
         })),
       deleteMessage: (sessionId, messageId) =>
-        set((state) => ({
-          sessions: state.sessions.map((s) =>
-            s.id === sessionId
-              ? { ...s, messages: s.messages.filter((m: Message) => m.id !== messageId) }
-              : s
-          ),
-          currentSession:
-            state.currentSession?.id === sessionId
-              ? { ...state.currentSession, messages: state.currentSession.messages.filter((m: Message) => m.id !== messageId) }
-              : state.currentSession,
-        })),
+        set((state) => removeChatData(state, sessionId, messageId)),
 
       // Memory actions
       setMemories: (memories) => set({ memories }),
@@ -427,6 +447,22 @@ export const useAppStore = create<AppStore>()(
       },
 
       // 记忆相关
+      editMemory: (companionId, target, replacement, excluded) => {
+        const state = get();
+        const companion = state.currentCompanion;
+        if (!companion || companion.id !== companionId || replacement?.trim() === '') return false;
+        const plan = planMemoryEdit(companion, state.sessions, target, replacement?.trim() ?? null, excluded);
+        if (!plan) return false;
+        const { memory, characterCard, sessions } = plan;
+        const updated = pruneRecentContext({ ...companion, memory, characterCard }, sessions);
+        set({
+          companions: state.companions.map(c => c.id === companionId ? updated : c),
+          currentCompanion: updated,
+          sessions,
+          currentSession: sessions.find(s => s.id === state.currentSession?.id) ?? state.currentSession,
+        });
+        return true;
+      },
       addSessionSummary: (companionId, summary) =>
         set((state) => {
           const companion = state.companions.find((c: Companion) => c.id === companionId);
@@ -668,9 +704,11 @@ export const useAppStore = create<AppStore>()(
           };
         }
         if (state?.companions) {
-          state.companions = state.companions.map(migrateCompanion);
+          // 旧版本删除消息后可能留下缓存，刷新时也要在首次请求前剔除。
+          const restore = (c: Companion) => pruneRecentContext(migrateCompanion(c), state.sessions);
+          state.companions = state.companions.map(restore);
           if (state.currentCompanion) {
-            state.currentCompanion = migrateCompanion(state.currentCompanion);
+            state.currentCompanion = restore(state.currentCompanion);
           }
         }
       },

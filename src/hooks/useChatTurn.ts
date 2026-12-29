@@ -69,6 +69,7 @@ export function useChatTurn() {
       const messages: MimoMessage[] = session.messages
         .slice(session.messages[0]?.role === 'assistant' ? 1 : 0)
         .slice(-9)
+        .filter(message => !message.omitFromContext)
         .map(({ role, content }) => ({ role, content }));
       messages.push({ role: 'user', content, image: userMessage.imageUrl });
 
@@ -229,7 +230,13 @@ function settleTurn(
 
   const userMessageCount = allMessages.filter(m => m.role === 'user').length;
   void generateSessionSummary(currentSession.id, allMessages, userMessageCount, modelConfig).then(summary => {
-    if (summary) addSessionSummary(currentCompanion.id, summary);
+    if (!summary) return;
+    // 摘要生成期间可能已删除消息或要求忘记，不能将旧请求的结果写回。
+    const latest = useAppStore.getState().sessions.find(s => s.id === currentSession.id);
+    const stillIncluded = allMessages.slice(-10).filter(m => !m.omitFromContext).every(m =>
+      latest?.messages.some(item => item.id === m.id && !item.omitFromContext && item.content === m.content)
+    );
+    if (stillIncluded) addSessionSummary(currentCompanion.id, summary);
   }).catch(() => console.warn('会话摘要未能保存。'));
 
   resetDailyTasks(currentCompanion.id);

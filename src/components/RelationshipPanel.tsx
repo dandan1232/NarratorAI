@@ -13,6 +13,8 @@ import {
   SEASON_NAMES,
 } from '../utils/characterAnalyzer';
 import { useAppStore } from '../stores/useAppStore';
+import { MemoryEditor } from './MemoryEditor';
+import type { MemoryTarget } from '../utils/memoryEdit';
 interface RelationshipPanelProps {
   companion: Companion;
   userMessageCount: number;
@@ -49,7 +51,7 @@ const tabs: { key: TabKey; label: string; icon: typeof Heart }[] = [
 
 export function RelationshipPanel({ companion, userMessageCount, onClose }: RelationshipPanelProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('relation');
-  const { relationshipSystem, emotionalDepth, affection, achievements, memory, characterCard } = companion;
+  const { relationshipSystem, emotionalDepth, affection, achievements } = companion;
 
   return (
     <motion.div
@@ -106,11 +108,7 @@ export function RelationshipPanel({ companion, userMessageCount, onClose }: Rela
             />
           )}
           {activeTab === 'card' && (
-            <CharacterCardTab
-              key="card"
-              memory={memory}
-              characterCard={characterCard}
-            />
+            <CharacterCardTab key={companion.id} companion={companion} />
           )}
           {activeTab === 'achievements' && (
             <AchievementsTab
@@ -320,13 +318,10 @@ function TasksTab({
 
 const FACT_LIMIT = 30;
 
-function CharacterCardTab({
-  memory,
-  characterCard,
-}: {
-  memory: Companion['memory'];
-  characterCard: Companion['characterCard'];
-}) {
+function CharacterCardTab({ companion }: { companion: Companion }) {
+  const { memory, characterCard } = companion;
+  const [editing, setEditing] = useState<MemoryTarget | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const categories = [
     { key: 'identity', label: '身份', icon: '👤', barColor: 'bg-blue-400', items: memory.revealedFacts.filter((f) => f.category === 'identity') },
     { key: 'preference', label: '喜好', icon: '💜', barColor: 'bg-purple-400', items: memory.revealedFacts.filter((f) => f.category === 'preference') },
@@ -335,7 +330,7 @@ function CharacterCardTab({
   ];
 
   const totalCollected = memory.revealedFacts.length;
-  const recentEmotions = memory.emotionalMemories.slice(-10).reverse();
+  const recentEmotions = memory.emotionalMemories.slice(showAll ? 0 : -10).reverse();
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="p-4">
@@ -357,6 +352,8 @@ function CharacterCardTab({
       </div>
 
       {/* Categories with mini progress */}
+      <p className="mb-3 text-xs text-gray-600 dark:text-gray-300">点选{companion.name}的事实、情绪记忆或会话摘要，可更正或忘记该条。</p>
+      {editing && <MemoryEditor companion={companion} target={editing} close={() => setEditing(null)} />}
       <div className="space-y-2 mb-4">
         {categories.map((cat) => (
           <div key={cat.key} className="rounded-xl bg-gray-50 dark:bg-gray-700/50 p-3">
@@ -376,12 +373,13 @@ function CharacterCardTab({
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {cat.items.map((fact) => (
-                  <span
+                  <button
                     key={fact.id}
-                    className="px-2 py-0.5 rounded-full bg-white text-xs text-gray-600 dark:text-gray-300 border border-gray-100"
+                    onClick={() => setEditing({ kind: 'revealedFacts', id: fact.id, text: fact.content })}
+                    className="max-w-full break-words text-left px-2 py-1.5 rounded-lg bg-white dark:bg-gray-800 text-xs text-gray-600 dark:text-gray-300 border border-gray-100 dark:border-gray-600"
                   >
                     {fact.content}
-                  </span>
+                  </button>
                 ))}
               </div>
             )}
@@ -397,12 +395,18 @@ function CharacterCardTab({
             {recentEmotions.map((emo) => (
               <div key={emo.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-gray-50 dark:bg-gray-700/50">
                 <span className="text-base shrink-0">{emotionEmoji[emo.emotion] || '😐'}</span>
-                <span className="text-xs text-gray-600 dark:text-gray-300 flex-1 truncate">{emo.content}</span>
+                <button className="text-left text-xs text-gray-600 dark:text-gray-300 flex-1 truncate py-1"
+                  onClick={() => setEditing({ kind: 'emotionalMemories', id: emo.id, text: emo.content })}>{emo.content}</button>
                 <span className="text-[10px] text-gray-400 shrink-0">
                   {new Date(emo.timestamp).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}
                 </span>
               </div>
             ))}
+            {memory.emotionalMemories.length > 10 && (
+              <button className="py-2 text-xs text-orange-700 dark:text-orange-300" onClick={() => setShowAll(!showAll)}>
+                {showAll ? '只看最近 10 条' : '查看全部情绪记忆'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -412,9 +416,10 @@ function CharacterCardTab({
         <div>
           <div className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">会话记忆</div>
           <div className="space-y-2">
-            {memory.sessionSummaries.slice(-3).reverse().map((s) => (
+            {memory.sessionSummaries.slice().reverse().map((s) => (
               <div key={s.id} className="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-700/50">
-                <div className="text-xs text-gray-600 dark:text-gray-300 mb-1">{s.summary}</div>
+                <button className="w-full text-left break-words text-xs text-gray-600 dark:text-gray-300 mb-1 py-1"
+                  onClick={() => setEditing({ kind: 'sessionSummaries', id: s.id, text: s.summary })}>{s.summary}</button>
                 {s.keyEvents.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-1.5">
                     {s.keyEvents.map((event, i) => (

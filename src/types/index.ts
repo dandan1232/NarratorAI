@@ -86,6 +86,7 @@ export interface VoiceSettings {
 export interface Message {
   id: string;
   content: string;
+  omitFromContext?: boolean;
   role: 'user' | 'assistant';
   inputMode?: 'voice';
   timestamp: number;

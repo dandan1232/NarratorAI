@@ -523,6 +523,7 @@ export async function generateSessionSummary(
   if (lastMessage?.role !== 'assistant') return null;
   const conversationText = messages
     .slice(-10)
+    .filter(m => !m.omitFromContext)
     .map(m => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`)
     .join('\n');
 
